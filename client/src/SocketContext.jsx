@@ -3,6 +3,7 @@ import { SocketContext } from './socket-context';
 import { useAuth } from './useAuth';
 import useAudioStore from './stores/useAudioStore';
 import useRoomStore from './stores/useRoomStore';
+import { memberVolumeKey, resolveMemberVolumes } from './lib/audioUtils';
 import { useShallow } from 'zustand/react/shallow';
 import { useLocalAudioPipeline } from './hooks/useLocalAudioPipeline';
 import { useP2PCalls } from './hooks/useP2PCalls';
@@ -10,6 +11,8 @@ import { usePeerFileTransfer } from './hooks/usePeerFileTransfer';
 import { useFileTransferInvites } from './hooks/useFileTransferInvites';
 import { useSocketMessaging } from './hooks/useSocketMessaging';
 import { useSfuRoomAudio } from './hooks/useSfuRoomAudio';
+import { useRemoteAudioPlayback } from './hooks/audio/useRemoteAudioPlayback';
+import { observePlayback } from './lib/remoteAudio';
 import { createIceServers, getSocketUrl, loadRuntimeConnectionConfig } from './lib/connectionConfig';
 import { getSharedSocket } from './lib/socketClient';
 import { useSocketConnectionState } from './hooks/useSocketConnectionState';
@@ -32,7 +35,9 @@ const ContextProvider = ({ children }) => {
 
     // Remote Audio Context for gain control
     const remoteAudioContextRef = useRef(null);
-    const remoteGainNodeRef = useRef(null);
+    const [leveledPeers, setLeveledPeers] = useState({});
+    const leveledPeersRef = useRef({});
+    useEffect(() => { leveledPeersRef.current = leveledPeers; }, [leveledPeers]);
     const userVolumesRef = useRef({});
     const isDeafenedRef = useRef(false);
     const fileSendCleanupRef = useRef(null);
@@ -45,7 +50,7 @@ const ContextProvider = ({ children }) => {
         selectedAudioOutput, setSelectedAudioOutput,
         microphoneEnhancementEnabled,
         audioProcessingMode,
-        userVolumes, setUserVolume,
+        userVolumes: savedVolumes, setUserVolume,
         isMuted, setIsMuted, toggleMute,
         isDeafened, toggleDeafen,
         voiceActivationEnabled,
@@ -127,6 +132,16 @@ const ContextProvider = ({ children }) => {
         removePrivateMessage
     });
 
+    const members = useRoomStore(state => state.roomUsers);
+    useEffect(() => useRoomStore.subscribe((next, previous) => {
+        if (next.selectedRoomId !== previous.selectedRoomId) setLeveledPeers({});
+    }), []);
+    const userVolumes = useMemo(() => resolveMemberVolumes(members, savedVolumes), [members, savedVolumes]);
+    const adjustUserVolume = React.useCallback((peerId, volume) => {
+        const member = members.find(item => item.funId === peerId);
+        if (member) setUserVolume(memberVolumeKey(member), volume);
+    }, [members, setUserVolume]);
+
     useEffect(() => {
         userVolumesRef.current = userVolumes;
     }, [userVolumes]);
@@ -170,6 +185,7 @@ const ContextProvider = ({ children }) => {
         selectedAudioOutput,
         setConnectionError: setSfuConnectionError,
         userVolumesRef,
+        leveledPeersRef,
         isDeafenedRef,
         remoteAudioContextRef
     });
@@ -220,8 +236,14 @@ const ContextProvider = ({ children }) => {
         prepareIncomingFile
     });
 
+    useRemoteAudioPlayback({
+        isDeafened, remoteAudioContextRef, remoteAudiosRef, selectedAudioOutput, userVolumes, leveledPeers,
+        sfuConnectedPeers, setAudioDeviceNotice
+    });
+    const watchPlayback = React.useCallback((peerId, report) =>
+        observePlayback(remoteAudiosRef.current.get(peerId)?.audioElement, report), [remoteAudiosRef]);
+
     const {
-        adjustUserVolume,
         audioProcessingStatus,
         voiceTransmissionState,
         getAudioPipelineDiagnostics
@@ -233,16 +255,11 @@ const ContextProvider = ({ children }) => {
         connectionRef,
         mediasoupClientRef,
         remoteAudioContextRef,
-        remoteGainNodeRef,
-        remoteAudiosRef,
-        connectedPeer,
         isMuted,
-        isDeafened,
         selectedAudioInput,
         selectedAudioOutput,
         microphoneEnhancementEnabled,
         audioProcessingMode,
-        userVolumes,
         voiceActivationOpenSensitivity,
         voiceActivationEnabled,
         pushToTalkEnabled,
@@ -256,8 +273,7 @@ const ContextProvider = ({ children }) => {
         setAudioDeviceNotice,
         setSelectedAudioInput,
         setSelectedAudioOutput,
-        setMicVolume,
-        setUserVolume
+        setMicVolume
     });
 
     const connectionError = p2pConnectionError || sfuConnectionError;
@@ -417,6 +433,9 @@ const ContextProvider = ({ children }) => {
             socket,
             userVolumes,
             adjustUserVolume,
+            watchPlayback,
+            leveledPeers,
+            setLeveledPeers,
             // Audio controls
             isMuted,
             isDeafened,
@@ -445,6 +464,8 @@ const ContextProvider = ({ children }) => {
         }), [
             acceptFileTransfer,
             adjustUserVolume,
+            watchPlayback,
+            leveledPeers,
             connectPeer,
             connectedPeer,
             connectingPeerId,

@@ -76,6 +76,35 @@ test('expired database sessions cannot dispatch more socket events', async () =>
     socket.on.mock.calls.find(([event]) => event === 'disconnect')[1]();
 });
 
+test('active socket sessions roll their expiry window forward', async () => {
+    const socket = makeSocket();
+    const sessionUser = { id: 'admin', email: 'admin@example.test', displayName: 'Admin', isAdmin: true };
+    const update = jest.fn().mockResolvedValue({
+        id: 'session',
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        user: sessionUser
+    });
+    guardSocketSession(socket, {
+        session: {
+            findUnique: jest.fn().mockResolvedValue({
+                id: 'session',
+                expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+                user: sessionUser
+            }),
+            update
+        }
+    });
+
+    const next = jest.fn();
+    await socket.use.mock.calls[0][0]([], next);
+    await new Promise(setImmediate);
+
+    expect(next).toHaveBeenCalledWith();
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({
+        where: { id: 'session' }
+    }));
+});
+
 test('successful registrations still consume the per-IP window', async () => {
     const bcrypt = require('bcryptjs');
     const hash = jest.spyOn(bcrypt, 'hash').mockResolvedValue('hash');

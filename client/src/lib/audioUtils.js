@@ -10,8 +10,31 @@ export const configureVoiceLimiter = (limiter) => {
     return limiter;
 };
 
+export const MAX_MEMBER_VOLUME = 1500;
+
+export const memberVolumeKey = (member) => member.userId ? `account:${member.userId}` : member.funId;
+
+export const resolveMemberVolumes = (members, saved) => Object.fromEntries(
+    members.filter(member => member?.funId).map(member => [
+        member.funId, saved[memberVolumeKey(member)] ?? saved[member.funId] ?? 100
+    ])
+);
+
+// Reserve a third of the slider for attenuation, normal boost and quiet mics each.
+export const sliderToVolume = (position) => {
+    if (position <= 100) return position;
+    if (position <= 200) return 100 + (position - 100) * 4;
+    return 500 + (position - 200) * 10;
+};
+
+export const volumeToSlider = (volume) => {
+    if (volume <= 100) return volume;
+    if (volume <= 500) return 100 + (volume - 100) / 4;
+    return 200 + (volume - 500) / 10;
+};
+
 export const getPlaybackGainValue = (volume = 100) => {
-    const safeVolume = Math.max(0, Math.min(500, Number(volume) || 0));
+    const safeVolume = Math.max(0, Math.min(MAX_MEMBER_VOLUME, Number(volume) || 0));
 
     if (safeVolume <= 100) {
         return Math.pow(safeVolume / 100, 2.2);

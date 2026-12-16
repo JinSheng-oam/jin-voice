@@ -165,11 +165,11 @@ describe('用户音量', () => {
 
     test('setUserVolume clamp 到可用范围', () => {
         useAudioStore.getState().setUserVolume('user-1', -10);
-        useAudioStore.getState().setUserVolume('user-2', 999);
+        useAudioStore.getState().setUserVolume('user-2', 2000);
         useAudioStore.getState().setUserVolume('user-3', 'abc');
 
         expect(useAudioStore.getState().userVolumes['user-1']).toBe(0);
-        expect(useAudioStore.getState().userVolumes['user-2']).toBe(500);
+        expect(useAudioStore.getState().userVolumes['user-2']).toBe(1500);
         expect(useAudioStore.getState().userVolumes['user-3']).toBe(100);
     });
 });

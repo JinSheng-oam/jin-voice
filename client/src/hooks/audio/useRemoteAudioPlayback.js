@@ -1,36 +1,24 @@
 import { useEffect } from 'react';
 import { syncRemoteAudioOutputDevice, syncRemotePlaybackVolume } from '../../lib/remoteAudio';
-import { getPlaybackGainValue } from '../../lib/audioUtils';
 
 export const useRemoteAudioPlayback = ({
-    connectedPeer, isDeafened, remoteAudioContextRef, remoteAudiosRef,
-    remoteGainNodeRef, selectedAudioOutput, userVolumes
+    isDeafened, remoteAudioContextRef, remoteAudiosRef, selectedAudioOutput, userVolumes, leveledPeers,
+    sfuConnectedPeers, setAudioDeviceNotice
 }) => {
     useEffect(() => {
-        if (remoteAudioContextRef.current) {
-            const operation = isDeafened ? 'suspend' : 'resume';
-            remoteAudioContextRef.current[operation]().catch(() => { /* noop */ });
-        }
-        if (remoteGainNodeRef.current && connectedPeer) {
-            remoteGainNodeRef.current.gain.value = isDeafened ? 0 : getPlaybackGainValue(userVolumes[connectedPeer] ?? 100);
-        }
-        remoteAudiosRef.current?.forEach((userData, peerId) => {
-            if (userData.audioElement) userData.audioElement.muted = isDeafened;
-            const gain = isDeafened ? 0 : getPlaybackGainValue(userVolumes[peerId] ?? 100);
-            if (userData.audioElement?._gainNode) userData.audioElement._gainNode.gain.value = gain;
-            if (userData.gainNode) userData.gainNode.gain.value = gain;
-        });
-    }, [connectedPeer, isDeafened, remoteAudiosRef, remoteAudioContextRef, remoteGainNodeRef, userVolumes]);
+        if (!sfuConnectedPeers.size) return;
+        let active = true;
+        syncRemoteAudioOutputDevice({ sinkId: selectedAudioOutput, remoteAudioContextRef, remoteAudiosRef })
+            .then(applied => {
+                if (active && !applied) setAudioDeviceNotice({
+                    type: 'warning',
+                    message: '通话输出设备切换失败，声音可能仍从原设备播放。请检查设备或选择系统默认输出。'
+                });
+            });
+        return () => { active = false; };
+    }, [selectedAudioOutput, remoteAudioContextRef, remoteAudiosRef, sfuConnectedPeers, setAudioDeviceNotice]);
 
     useEffect(() => {
-        if (!selectedAudioOutput) return;
-        void syncRemoteAudioOutputDevice({ sinkId: selectedAudioOutput, remoteAudioContextRef, remoteAudiosRef });
-    }, [selectedAudioOutput, remoteAudioContextRef, remoteAudiosRef]);
-
-    useEffect(() => {
-        syncRemotePlaybackVolume({
-            userVolumes, connectedPeer, remoteGainNodeRef, remoteAudiosRef,
-            remoteAudioContextRef, isDeafened
-        });
-    }, [connectedPeer, isDeafened, remoteAudiosRef, remoteAudioContextRef, remoteGainNodeRef, userVolumes]);
+        syncRemotePlaybackVolume({ userVolumes, remoteAudiosRef, remoteAudioContextRef, isDeafened, leveledPeers });
+    }, [isDeafened, remoteAudiosRef, remoteAudioContextRef, userVolumes, leveledPeers]);
 };

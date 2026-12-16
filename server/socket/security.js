@@ -1,4 +1,4 @@
-const { USER_PUBLIC_SELECT, hashToken, serializeUser } = require('../auth');
+const { getSessionWithUserByTokenHash, hashToken, serializeUser } = require('../auth');
 
 const safeSocket = (socket) => new Proxy(socket, {
     get(target, key) {
@@ -55,11 +55,8 @@ const guardSocketSession = (socket, prisma) => {
     let checking = null;
     const check = () => {
         if (!checking) {
-            checking = prisma.session.findUnique({
-                where: { tokenHash: socket.data.sessionTokenHash },
-                include: { user: { select: USER_PUBLIC_SELECT } }
-            }).then((session) => {
-                if (!session || new Date(session.expiresAt).getTime() <= Date.now()) {
+            checking = getSessionWithUserByTokenHash(prisma, socket.data.sessionTokenHash).then((session) => {
+                if (!session) {
                     revokeSocket(socket);
                     return false;
                 }

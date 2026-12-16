@@ -1,4 +1,5 @@
 const express = require('express');
+const net = require('net');
 const { getRuntimeVersionInfo } = require('../runtimeInfo');
 
 const PUBLIC_STUN_SERVERS = [
@@ -7,6 +8,38 @@ const PUBLIC_STUN_SERVERS = [
     'stun:stun2.l.google.com:19302',
     'stun:stun3.l.google.com:19302'
 ];
+
+const ICE_HOSTNAME_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/iu;
+const ICE_HOST_PROTOCOLS = new Set(['http:', 'https:', 'turn:', 'turns:']);
+
+const normalizeIceHost = (value = '') => {
+    const candidate = String(value || '').trim();
+    if (!candidate) return '';
+
+    let parsed;
+    try {
+        parsed = new URL(candidate.includes('://') ? candidate : `turn://${candidate}`);
+    } catch {
+        return '';
+    }
+
+    if (
+        !ICE_HOST_PROTOCOLS.has(parsed.protocol) ||
+        parsed.username ||
+        parsed.password ||
+        parsed.port ||
+        (parsed.pathname && parsed.pathname !== '/') ||
+        parsed.search ||
+        parsed.hash
+    ) {
+        return '';
+    }
+
+    const hostname = parsed.hostname.replace(/^\[|\]$/gu, '');
+    if (net.isIP(hostname) === 6) return `[${hostname}]`;
+    if (net.isIP(hostname) === 4 || ICE_HOSTNAME_PATTERN.test(hostname)) return hostname;
+    return '';
+};
 
 const parseTurnUser = (value = '') => {
     const rawValue = String(value || '').trim();
@@ -20,7 +53,8 @@ const parseTurnUser = (value = '') => {
 const getPublicIceConfig = (req, env = process.env) => {
     const iceServers = PUBLIC_STUN_SERVERS.map((urls) => ({ urls }));
     const turnCredentials = parseTurnUser(env.TURN_USER);
-    const turnHost = String(env.TURN_HOST || env.MEDIASOUP_ANNOUNCED_IP || req.hostname || '').trim();
+    const configuredTurnHost = env.TURN_HOST || env.MEDIASOUP_ANNOUNCED_IP || req.hostname || '';
+    const turnHost = normalizeIceHost(configuredTurnHost);
     if (turnCredentials && turnHost) {
         iceServers.push({
             urls: [`turn:${turnHost}:3478`, `turn:${turnHost}:3478?transport=tcp`],
@@ -69,4 +103,10 @@ const createSystemRouter = ({ prisma, mediasoupManager, mediasoupConfig }) => {
     return router;
 };
 
-module.exports = { PUBLIC_STUN_SERVERS, createSystemRouter, getPublicIceConfig, parseTurnUser };
+module.exports = {
+    PUBLIC_STUN_SERVERS,
+    createSystemRouter,
+    getPublicIceConfig,
+    normalizeIceHost,
+    parseTurnUser
+};

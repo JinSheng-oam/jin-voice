@@ -1,5 +1,6 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { MAX_MEMBER_VOLUME, sliderToVolume, volumeToSlider } from '../lib/audioUtils';
 import { useAuth } from '../useAuth';
 import { SocketContext } from '../socket-context';
 import useAudioStore from '../stores/useAudioStore';
@@ -27,8 +28,36 @@ import {
 import { TbHeadphonesOff } from 'react-icons/tb';
 
 const CONTEXT_MENU_WIDTH = 220;
-const CONTEXT_MENU_HEIGHT = 160;
+const CONTEXT_MENU_HEIGHT = 230;
 const CONTEXT_MENU_GAP = 16;
+
+const formatPeak = value => value == null ? '静音' : `${value} dB`;
+
+function MemberPlayback({ peerId }) {
+    const { watchPlayback, sfuConnectedPeers, leveledPeers, setLeveledPeers } = useContext(SocketContext);
+    const [meter, setMeter] = useState(null);
+    useEffect(() => {
+        if (sfuConnectedPeers.has(peerId)) return watchPlayback(peerId, setMeter);
+    }, [peerId, sfuConnectedPeers, watchPlayback]);
+
+    if (!sfuConnectedPeers.has(peerId)) return <small>等待对方接入语音</small>;
+    if (meter?.fallback) return <small>兼容播放中，实际音量最高 100%</small>;
+    return (
+        <div className="member-playback">
+            <label>
+                <input type="checkbox" checked={Boolean(leveledPeers[peerId])}
+                    onChange={event => {
+                        const checked = event.target.checked;
+                        setLeveledPeers(previous => ({ ...previous, [peerId]: checked }));
+                    }} />
+                人声均衡
+            </label>
+            <small title="峰值相对数字满刻度，混音前测量">
+                接收 {formatPeak(meter?.input)} · 混音前 {formatPeak(meter?.output)}
+            </small>
+        </div>
+    );
+}
 
 const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeaveRoom, onOpenSettings, canManageRoom = false, onRemoveMember }) => {
     const {
@@ -513,9 +542,10 @@ const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeav
                         ref={contextMenuRangeRef}
                         type="range"
                         min="0"
-                        max="500"
-                        value={userVolumes[contextMenu.userId] ?? 100}
-                        onChange={(event) => adjustUserVolume(contextMenu.userId, parseInt(event.target.value, 10))}
+                        max="300"
+                        value={volumeToSlider(userVolumes[contextMenu.userId] ?? 100)}
+                        aria-valuetext={`${userVolumes[contextMenu.userId] ?? 100}%`}
+                        onChange={(event) => adjustUserVolume(contextMenu.userId, sliderToVolume(event.target.valueAsNumber))}
                         className="channel-context-menu__range"
                         aria-label={`${contextMenu.userName} 的音量`}
                     />
@@ -524,7 +554,9 @@ const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeav
                         <span>0%</span>
                         <span>100%</span>
                         <span>500%</span>
+                        <span>{MAX_MEMBER_VOLUME}%</span>
                     </div>
+                    <MemberPlayback key={contextMenu.userId} peerId={contextMenu.userId} />
                 </div>,
                 document.body
             )}

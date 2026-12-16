@@ -118,12 +118,12 @@ const maybeRefreshSession = async (prisma, session) => {
     }
 };
 
-const getSessionWithUserByToken = async (prisma, token) => {
-    if (!token) return null;
+const getSessionWithUserByTokenHash = async (prisma, tokenHash) => {
+    if (!tokenHash) return null;
 
     const session = await prisma.session.findUnique({
         where: {
-            tokenHash: hashToken(token)
+            tokenHash
         },
         include: {
             user: {
@@ -146,6 +146,10 @@ const getSessionWithUserByToken = async (prisma, token) => {
     return maybeRefreshSession(prisma, session);
 };
 
+const getSessionWithUserByToken = async (prisma, token) => (
+    getSessionWithUserByTokenHash(prisma, token ? hashToken(token) : null)
+);
+
 module.exports = {
     SESSION_COOKIE_NAME,
     USER_PUBLIC_SELECT,
@@ -155,6 +159,7 @@ module.exports = {
     deleteSessionByToken,
     getSessionTokenFromRequest,
     getSessionWithUserByToken,
+    getSessionWithUserByTokenHash,
     hashToken,
     normalizeEmail,
     serializeUser,

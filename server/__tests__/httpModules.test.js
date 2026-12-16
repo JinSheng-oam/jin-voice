@@ -1,5 +1,5 @@
 const { createLoginRateLimiter, normalizeDisplayName } = require('../http/authRoutes');
-const { getPublicIceConfig, parseTurnUser } = require('../http/systemRoutes');
+const { getPublicIceConfig, normalizeIceHost, parseTurnUser } = require('../http/systemRoutes');
 
 describe('HTTP module contracts', () => {
     test('login limiter enforces the window and resets after expiry', () => {
@@ -33,5 +33,17 @@ describe('HTTP module contracts', () => {
             username: 'player',
             credential: 'secret'
         });
+    });
+
+    test('normalizes TURN hosts and omits malformed ICE host values', () => {
+        expect(normalizeIceHost('https://turn.example.com')).toBe('turn.example.com');
+        expect(normalizeIceHost('[2001:db8::1]')).toBe('[2001:db8::1]');
+        expect(normalizeIceHost('https://turn.example.com/path')).toBe('');
+
+        const config = getPublicIceConfig(
+            { hostname: 'voice.example.com' },
+            { TURN_USER: 'player:secret', TURN_HOST: 'https://turn.example.com/path' }
+        );
+        expect(config.iceServers).toHaveLength(4);
     });
 });

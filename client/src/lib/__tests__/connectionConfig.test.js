@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { createIceServers, resolveApiAssetUrl, setRuntimeIceServers } from '../connectionConfig';
+import {
+    createIceServers,
+    normalizeIceHost,
+    resolveApiAssetUrl,
+    setRuntimeIceServers
+} from '../connectionConfig';
 
 afterEach(() => {
     setRuntimeIceServers(null);
@@ -23,6 +28,20 @@ describe('connectionConfig', () => {
             iceServers: runtimeIceServers,
             iceCandidatePoolSize: 10
         });
+    });
+
+    test('filters malformed runtime ICE URLs before they reach RTCPeerConnection', () => {
+        expect(normalizeIceHost('https://turn.example.com/path')).toBe('');
+        expect(normalizeIceHost('turn.example.com')).toBe('turn.example.com');
+
+        setRuntimeIceServers([
+            { urls: 'turn:https://invalid.example.com:3478' },
+            { urls: ['stun:stun.example.com:19302'] }
+        ]);
+
+        expect(createIceServers().iceServers).toEqual([
+            { urls: ['stun:stun.example.com:19302'] }
+        ]);
     });
 
     test('resolves server-hosted media against the active API origin', () => {

@@ -49,6 +49,7 @@ export const useRoomSession = ({
     const onInviteRoomRef = useRef(onInviteRoom);
     const pendingCreateRef = useRef(null);
     const pendingJoinRef = useRef(null);
+    const joinSequence = useRef(0);
     const roomPasswordsRef = useRef(new Map());
     const lastJoinedRoomRef = useRef(joinedRoomId
         ? { roomId: joinedRoomId, roomName: selectedRoomName, users: roomUsers }
@@ -190,7 +191,8 @@ export const useRoomSession = ({
         const keepCurrentRoom = previousRoom && previousRoom.roomId !== roomId;
 
         selectedRoomIdRef.current = roomId;
-        pendingJoinRef.current = { roomId, previousRoom };
+        const requestId = ++joinSequence.current;
+        pendingJoinRef.current = { roomId, previousRoom, requestId };
         joinStartedAtRef.current = performance.now();
 
         if (!keepCurrentRoom) {
@@ -205,10 +207,11 @@ export const useRoomSession = ({
 
         socket.emit('joinRoom', {
             roomId,
+            requestId,
             ...(effectivePassword ? { password: effectivePassword } : {})
         }, (response = {}) => {
             const pendingJoin = pendingJoinRef.current;
-            if (!response.error || pendingJoin?.roomId !== roomId) return;
+            if (!response.error || pendingJoin?.requestId !== requestId) return;
 
             roomPasswordsRef.current.delete(roomId);
             pendingJoinRef.current = null;
@@ -247,7 +250,8 @@ export const useRoomSession = ({
             resolvePendingCreateIfReady();
         };
 
-        const onRoomJoinedEvent = ({ roomId, roomName, users = [] }) => {
+        const onRoomJoinedEvent = ({ roomId, roomName, users = [], requestId }) => {
+            if (requestId != null && requestId !== pendingJoinRef.current?.requestId) return;
             const pendingCreate = pendingCreateRef.current;
             const isCreateJoin = pendingCreate?.created && pendingCreate.roomId === roomId;
             if (pendingJoinRef.current?.roomId !== roomId && !isCreateJoin) return;
@@ -349,6 +353,7 @@ export const useRoomSession = ({
         };
 
         const onSocketDisconnect = () => {
+            pendingJoinRef.current = null;
             const targetRoomId = selectedRoomIdRef.current;
             if (targetRoomId) {
                 markRoomJoinPending?.(targetRoomId);

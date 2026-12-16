@@ -20,6 +20,7 @@ export const useSfuRoomAudio = ({
     selectedAudioOutput,
     setConnectionError,
     userVolumesRef,
+    leveledPeersRef,
     isDeafenedRef,
     remoteAudioContextRef
 }) => {
@@ -36,7 +37,9 @@ export const useSfuRoomAudio = ({
     }, [iceServers]);
 
     const [sfuConnectedPeers, setSfuConnectedPeers] = useState(new Set());
-    const [sfuRoomJoined, setSfuRoomJoined] = useState(false);
+    const [joinedClient, setJoinedClient] = useState(null);
+    const sfuRoomJoined = Boolean(joinedClient && roomJoinConfirmed && joinedClient.isActiveFor(selectedRoomId, me));
+    const retryHistory = useRef([]);
     const [audioQuality, setAudioQuality] = useState(EMPTY_AUDIO_QUALITY);
     const [restartRevision, setRestartRevision] = useState(0);
     const previousQualityLevelRef = useRef('idle');
@@ -69,7 +72,7 @@ export const useSfuRoomAudio = ({
 
     const attachConsumerHandlers = useCallback((msClient) => {
         msClient.onNewConsumer = (peerId, producerId, track) => {
-            void producerId;
+            if (mediasoupClientRef.current !== msClient) return;
 
             const existingUser = remoteAudiosRef.current.get(peerId);
             if (existingUser?.audioElement) {
@@ -83,19 +86,22 @@ export const useSfuRoomAudio = ({
                 remoteStream,
                 userId: peerId,
                 userVolumes: userVolumesRef.current,
+                levelEnabled: Boolean(leveledPeersRef.current[peerId]),
                 isDeafened: isDeafenedRef.current,
                 selectedAudioOutput: selectedAudioOutputRef.current,
                 remoteAudioContextRef
             });
 
             storeRemoteAudioEntry(peerId, {
+                producerId,
                 track,
                 audioElement
             });
         };
 
         msClient.onConsumerClosed = (peerId, producerId) => {
-            void producerId;
+            if (mediasoupClientRef.current !== msClient ||
+                remoteAudiosRef.current.get(peerId)?.producerId !== producerId) return;
 
             setSfuConnectedPeers((prev) => {
                 const nextSet = new Set(prev);
@@ -105,7 +111,7 @@ export const useSfuRoomAudio = ({
 
             removeRemoteAudioEntry(peerId);
         };
-    }, [isDeafenedRef, remoteAudioContextRef, removeRemoteAudioEntry, storeRemoteAudioEntry, userVolumesRef]);
+    }, [isDeafenedRef, leveledPeersRef, remoteAudioContextRef, removeRemoteAudioEntry, storeRemoteAudioEntry, userVolumesRef]);
 
     const createManagedClient = useCallback(() => {
         const msClient = new MediasoupClient(socket, iceServersRef.current?.iceServers || null);
@@ -140,7 +146,7 @@ export const useSfuRoomAudio = ({
             const activeClient = mediasoupClientRef.current;
             mediasoupClientRef.current = null;
             activeClient?.leaveRoom();
-            setSfuRoomJoined(false);
+            setJoinedClient(null);
             cleanupAllRemoteAudios();
             setConnectionError(message || 'Voice service is restarting.');
         };
@@ -168,28 +174,50 @@ export const useSfuRoomAudio = ({
         }
 
         const msClient = createManagedClient();
+        let retryTimer;
+        const recover = (message) => {
+            if (cancelled || mediasoupClientRef.current !== msClient || retryTimer || !socket.connected) return;
+            const now = Date.now();
+            retryHistory.current = retryHistory.current.filter(time => now - time < 60000);
+            if (retryHistory.current.length >= 3 || /too many/i.test(message)) {
+                setConnectionError(`${message}，请稍后重新连接语音。`);
+                return;
+            }
+            const delay = 1200 * (2 ** retryHistory.current.length);
+            retryHistory.current.push(now);
+            setConnectionError(`${message}，正在重连语音…`);
+            retryTimer = window.setTimeout(() => {
+                if (!cancelled && socket.connected && mediasoupClientRef.current === msClient) {
+                    setRestartRevision(value => value + 1);
+                }
+            }, delay);
+        };
+        msClient.onTransportFailure = direction => recover(`音频${direction}连接失败`);
+        msClient.onSubscriptionError = (peerId, error) => {
+            if (!cancelled && mediasoupClientRef.current === msClient) {
+                setConnectionError(`成员音频接收失败：${error.message}`);
+            }
+        };
         setConnectionError(null);
 
         msClient.joinRoom(selectedRoomId, me)
             .then(() => {
                 if (!cancelled && mediasoupClientRef.current === msClient) {
-                    setSfuRoomJoined(true);
+                    setJoinedClient(msClient);
                     setConnectionError(null);
                 }
             })
             .catch((error) => {
-                if (cancelled) return;
-                console.error('[SFU] Failed to join room:', error);
-                if (mediasoupClientRef.current === msClient) {
-                    msClient.leaveRoom();
-                    mediasoupClientRef.current = null;
-                }
-                setConnectionError(`SFU audio failed: ${error.message}`);
+                if (cancelled || mediasoupClientRef.current !== msClient) return;
+                msClient.leaveRoom();
+                cleanupAllRemoteAudios();
+                recover(`语音连接失败：${error.message}`);
             });
 
         return () => {
             cancelled = true;
-            setSfuRoomJoined(false);
+            window.clearTimeout(retryTimer);
+            setJoinedClient(null);
             if (mediasoupClientRef.current === msClient) {
                 mediasoupClientRef.current = null;
             }
@@ -203,14 +231,13 @@ export const useSfuRoomAudio = ({
         restartRevision,
         roomJoinConfirmed,
         selectedRoomId,
+        socket,
         setConnectionError
     ]);
 
     useEffect(() => {
-        const msClient = mediasoupClientRef.current;
-        if (msClient?.isActiveFor && !msClient.isActiveFor(selectedRoomId, me)) {
-            return;
-        }
+        const msClient = joinedClient;
+        if (!sfuRoomJoined || !msClient || mediasoupClientRef.current !== msClient) return;
 
         const readiness = getSfuProduceReadiness({
             client: msClient,
@@ -233,12 +260,22 @@ export const useSfuRoomAudio = ({
             return;
         }
 
-        msClient.syncProducer(stream, isMuted).catch((error) => {
-            if (mediasoupClientRef.current !== msClient) return;
-            console.error('[SFU] Producer synchronization failed:', error);
-            setConnectionError(`音频发送失败：${error.message}`);
-        });
-    }, [isMuted, me, selectedRoomId, setConnectionError, sfuRoomJoined, stream]);
+        let cancelled = false;
+        let retryTimer;
+        const sync = (attempt) => {
+            if (cancelled || mediasoupClientRef.current !== msClient) return;
+            msClient.syncProducer(stream, isMuted).catch(() => {
+                if (cancelled || mediasoupClientRef.current !== msClient || track.readyState === 'ended') return;
+                if (attempt === 0) retryTimer = window.setTimeout(() => sync(1), 700);
+                else msClient.onTransportFailure('发送');
+            });
+        };
+        sync(0);
+        return () => {
+            cancelled = true;
+            window.clearTimeout(retryTimer);
+        };
+    }, [isMuted, joinedClient, selectedRoomId, sfuRoomJoined, stream]);
 
     useEffect(() => {
         if (!sfuRoomJoined) return undefined;

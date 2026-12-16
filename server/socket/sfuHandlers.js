@@ -4,17 +4,27 @@ const registerSfuHandlers = (socket, {
     requireActiveRoomMember, requireCurrentSfuSession, userIdMap
 }) => {
     socket = safeSocket(socket);
+    let pendingStart = null;
     socket.on('startSfuSession', async ({ roomId, sfuSessionId } = {}, callback = () => {}) => {
         if (!requireActiveRoomMember(socket, roomId, callback)) return;
 
+        const request = { roomId, id: normalizeSfuSessionId(sfuSessionId) };
         try {
-            const normalizedSessionId = normalizeSfuSessionId(sfuSessionId);
+            const normalizedSessionId = request.id;
             if (!normalizedSessionId) {
                 callback({ error: 'Invalid SFU session.' });
                 return;
             }
 
+            pendingStart = request;
             const room = await mediasoupManager.getOrCreateRoom(roomId);
+            if (pendingStart !== request) {
+                if (pendingStart?.roomId !== roomId && mediasoupManager.getRoom(roomId) === room) {
+                    mediasoupManager.removeRoomIfEmpty(roomId);
+                }
+                callback({ error: 'SFU session was superseded.' });
+                return;
+            }
             if (socket.disconnected || !requireActiveRoomMember(socket, roomId, callback)) {
                 mediasoupManager.removeRoomIfEmpty(roomId);
                 return;
@@ -38,19 +48,24 @@ const registerSfuHandlers = (socket, {
             mediasoupManager.removeRoomIfEmpty?.(roomId);
             console.error('startSfuSession error:', error);
             callback({ error: error.message });
+        } finally {
+            if (pendingStart === request) pendingStart = null;
         }
     });
 
     socket.on('closeSfuSession', ({ roomId, sfuSessionId } = {}) => {
+        const id = normalizeSfuSessionId(sfuSessionId);
+        if (!id) return;
+        if (pendingStart?.roomId === roomId && pendingStart.id === id) pendingStart = null;
         const room = mediasoupManager.getRoom(roomId);
         const peerId = userIdMap.get(socket.id);
         if (!room || !peerId) return;
 
-        const producerId = room.removePeer(peerId, normalizeSfuSessionId(sfuSessionId));
+        const producerId = room.removePeer(peerId, id);
         if (producerId) {
             socket.to(roomId).emit('producerClosed', { producerId });
         }
-        mediasoupManager.removeRoomIfEmpty(roomId);
+        if (pendingStart?.roomId !== roomId) mediasoupManager.removeRoomIfEmpty(roomId);
     });
 
     socket.on('getRouterRtpCapabilities', async ({ roomId, sfuSessionId } = {}, callback = () => {}) => {

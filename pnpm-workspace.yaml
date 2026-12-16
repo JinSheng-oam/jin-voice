@@ -17,3 +17,5 @@ allowBuilds:
 
 overrides:
   'body-parser@>=2.0.0 <2.4.0': '>=2.4.0'
+  qs: 6.16.1
+  ws: 8.23.2

@@ -11,7 +11,7 @@
 
   [![CI](https://github.com/JinSheng-oam/jin-voice/actions/workflows/ci.yml/badge.svg)](https://github.com/JinSheng-oam/jin-voice/actions/workflows/ci.yml)
   [![License](https://img.shields.io/github/license/JinSheng-oam/jin-voice)](LICENSE)
-  [![Node.js](https://img.shields.io/badge/Node.js-20%20%7C%2022-339933?logo=nodedotjs&logoColor=white)](package.json)
+  [![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)](package.json)
   [![mediasoup](https://img.shields.io/badge/WebRTC-mediasoup-6b5cff)](https://mediasoup.org/)
 </div>
 

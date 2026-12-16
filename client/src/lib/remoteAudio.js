@@ -1,17 +1,7 @@
-import { configureVoiceLimiter } from './audioUtils';
+import { configureVoiceLimiter, getPlaybackGainValue } from './audioUtils';
 
 const getAudioContextClass = () => window.AudioContext || window.webkitAudioContext;
 const normalizeSinkId = (sinkId) => (sinkId && sinkId !== 'default' ? sinkId : '');
-const getEffectivePlaybackVolume = ({ userVolume = 100 }) => {
-    const safeVolume = Math.max(0, Math.min(500, Number(userVolume) || 0));
-
-    if (safeVolume <= 100) {
-        const normalized = safeVolume / 100;
-        return Math.pow(normalized, 2.2);
-    }
-
-    return 1 + ((safeVolume - 100) / 100);
-};
 
 const ensureSharedAudioContext = (remoteAudioContextRef) => {
     const AudioContextClass = getAudioContextClass();
@@ -26,11 +16,27 @@ const ensureSharedAudioContext = (remoteAudioContextRef) => {
     return remoteAudioContextRef.current;
 };
 
+// WaveShaper clamps its input to [-1, 1]. Reserve headroom before the
+// curve so compressor overshoots round off instead of hard clipping.
+export const connectPlaybackOutput = (ctx, limiter) => {
+    const headroom = ctx.createGain();
+    headroom.gain.value = 0.25;
+    const guard = ctx.createWaveShaper();
+    guard.curve = Float32Array.from({ length: 8193 }, (_, index) => {
+        const x = (index - 4096) / 1024;
+        const excess = Math.abs(x) - 0.85;
+        return excess <= 0 ? x : Math.sign(x) * (0.85 + 0.14 * Math.tanh(excess / 0.14));
+    });
+    limiter.connect(headroom);
+    headroom.connect(guard);
+    guard.connect(ctx.destination);
+};
+
 const ensureMasterLimiter = (ctx) => {
     if (!ctx.__jinvoiceMasterLimiter) {
         const limiter = ctx.createDynamicsCompressor();
         configureVoiceLimiter(limiter);
-        limiter.connect(ctx.destination);
+        connectPlaybackOutput(ctx, limiter);
         ctx.__jinvoiceMasterLimiter = limiter;
     }
 
@@ -55,256 +61,169 @@ export const cleanupRemoteAudioEntry = (userData) => {
 
     disconnectNode(audioElement._source);
     disconnectNode(audioElement._gainNode);
-    disconnectNode(userData.gainNode);
+    disconnectNode(audioElement._leveler);
+    audioElement._leveler = null;
     audioElement._source = null;
     audioElement._gainNode = null;
-    userData.gainNode = null;
+
 
     if (audioElement.parentNode) {
         audioElement.parentNode.removeChild(audioElement);
     }
 };
 
-export const applyAudioOutputDevice = async ({
-    sinkId,
-    audioElement,
-    remoteAudioContextRef
-}) => {
-    if (sinkId === undefined || sinkId === null) return true;
-    const normalizedSinkId = normalizeSinkId(sinkId);
+const sinkChanges = new WeakMap();
 
-    const hasContextSink = typeof remoteAudioContextRef?.current?.setSinkId === 'function';
-    const hasElementSink = typeof audioElement?.setSinkId === 'function';
-    if (!hasContextSink && !hasElementSink) {
-        return !normalizedSinkId;
-    }
-
-    let applied = false;
-
-    if (hasContextSink) {
+const routeOutput = (target, sinkId) => {
+    if (!target || sinkId == null) return;
+    const id = normalizeSinkId(sinkId);
+    const previous = sinkChanges.get(target);
+    if (previous?.id === id) return previous.task;
+    const change = { id };
+    sinkChanges.set(target, change);
+    change.task = Promise.resolve(previous?.task).then(async () => {
+        if (sinkChanges.get(target) !== change) return;
         try {
-            await remoteAudioContextRef.current.setSinkId(normalizedSinkId);
-            applied = true;
+            if (target.setSinkId) await target.setSinkId(id);
+            else if (id) throw new Error('Output selection unavailable');
+            return true;
         } catch {
-            /* noop fallback */
+            if (sinkChanges.get(target) === change) sinkChanges.delete(target);
+            return false;
         }
-    }
-
-    if (hasElementSink) {
-        try {
-            await audioElement.setSinkId(normalizedSinkId);
-            applied = true;
-        } catch {
-            /* noop fallback */
-        }
-    }
-
-    return applied || !normalizedSinkId;
+    });
+    return change.task;
 };
 
-export const syncRemoteAudioOutputDevice = async ({
-    sinkId,
-    remoteAudioContextRef,
-    remoteAudiosRef
-}) => {
-    if (sinkId === undefined || sinkId === null) return;
-    const normalizedSinkId = normalizeSinkId(sinkId);
+export const syncRemoteAudioOutputDevice = async ({ sinkId, remoteAudioContextRef, remoteAudiosRef }) => {
+    const tasks = [routeOutput(remoteAudioContextRef.current, sinkId)];
+    remoteAudiosRef.current.forEach(({ audioElement }) => {
+        if (!audioElement?._gainNode) tasks.push(routeOutput(audioElement, sinkId));
+    });
+    return (await Promise.all(tasks)).every(result => result !== false);
+};
 
-    const tasks = [];
+const setLeveler = (audio, enabled) => {
+    if (!audio._source || Boolean(audio._leveler) === enabled) return;
+    const source = audio._source;
+    if (enabled) {
+        const compressor = source.context.createDynamicsCompressor();
+        compressor.threshold.value = -28;
+        compressor.knee.value = 12;
+        compressor.ratio.value = 3;
+        compressor.attack.value = 0.008;
+        compressor.release.value = 0.25;
+        source.disconnect(audio._gainNode);
+        source.connect(compressor);
+        compressor.connect(audio._gainNode);
+        audio._leveler = compressor;
+    } else {
+        source.disconnect(audio._leveler);
+        audio._leveler.disconnect();
+        audio._leveler = null;
+        source.connect(audio._gainNode);
+    }
+};
 
-    if (remoteAudiosRef?.current) {
-        remoteAudiosRef.current.forEach((userData) => {
-            if (userData?.audioElement) {
-                tasks.push(applyAudioOutputDevice({
-                    sinkId: normalizedSinkId,
-                    audioElement: userData.audioElement,
-                    remoteAudioContextRef
-                }));
+const updatePlayback = (audio, volume, deafened, level = false) => {
+    const gain = deafened ? 0 : getPlaybackGainValue(volume);
+    audio.muted = deafened;
+    if (audio._gainNode) {
+        const { gain: param, context } = audio._gainNode;
+        if (audio._targetGain !== gain) {
+            if (param.setTargetAtTime && audio._targetGain !== undefined) {
+                const now = context.currentTime;
+                if (gain === 0) {
+                    param.cancelScheduledValues(now);
+                    param.setValueAtTime(0, now);
+                } else {
+                    param.cancelAndHoldAtTime?.(now);
+                    param.setTargetAtTime(gain, now, 0.006);
+                }
+            } else {
+                param.value = gain;
             }
-        });
+            audio._targetGain = gain;
+        }
+        setLeveler(audio, level);
+    } else {
+        audio.volume = Math.min(gain, 1);
     }
-
-    if (tasks.length === 0) {
-        await applyAudioOutputDevice({
-            sinkId: normalizedSinkId,
-            remoteAudioContextRef
-        });
-        return;
-    }
-
-    await Promise.allSettled(tasks);
 };
 
 export const playRemoteStream = ({
-    remoteStream,
-    userId,
-    userVolumes,
-    isDeafened,
-    selectedAudioOutput,
-    remoteAudioContextRef
+    remoteStream, userId, userVolumes, isDeafened, selectedAudioOutput, remoteAudioContextRef,
+    levelEnabled = false
 }) => {
-    // Playback volume is the product of "global output volume" and "per-user volume".
-    // Do not bypass this helper in one path only, or different connection modes will drift.
+    const audio = document.createElement('audio');
+    audio.id = `sfu-audio-${userId}`;
+    audio.srcObject = remoteStream;
+    audio.playsInline = true;
+    audio.style.display = 'none';
     try {
         const ctx = ensureSharedAudioContext(remoteAudioContextRef);
-
-        if (!isDeafened && ctx.state === 'suspended') {
-            ctx.resume().catch(() => {
-                /* wait for user interaction */
-            });
-        }
-
-        const source = ctx.createMediaStreamSource(remoteStream);
-        const gainNode = ctx.createGain();
-        const masterLimiter = ensureMasterLimiter(ctx);
-        gainNode.gain.value = isDeafened ? 0 : getEffectivePlaybackVolume({
-            userVolume: userVolumes[userId] ?? 100
-        });
-
-        source.connect(gainNode);
-        gainNode.connect(masterLimiter);
-
-        const audio = document.createElement('audio');
-        audio.id = `sfu-audio-${userId}`;
-        audio.srcObject = remoteStream;
-        audio.muted = isDeafened;
-        audio.volume = 0;  // actual volume is controlled by gainNode
-        audio.playsInline = true;
-        audio.style.display = 'none';
-        document.body.appendChild(audio);
-        audio.play().catch(() => { /* unlocked by user interaction */ });
-        void applyAudioOutputDevice({
-            sinkId: selectedAudioOutput,
-            audioElement: audio,
-            remoteAudioContextRef
-        });
-
-        audio._gainNode = gainNode;
-        audio._source = source;
-        return audio;
+        const limiter = ensureMasterLimiter(ctx);
+        audio._source = ctx.createMediaStreamSource(remoteStream);
+        audio._gainNode = ctx.createGain();
+        audio._source.connect(audio._gainNode);
+        audio._gainNode.connect(limiter);
+        // Keep the WebRTC element alive without duplicating the Web Audio output.
+        audio.volume = 0;
+        if (!isDeafened && ctx.state === 'suspended') ctx.resume().catch(() => {});
     } catch (error) {
-        console.error('[SFU] Web Audio setup failed, falling back to simple element:', error);
-
-        const audio = document.createElement('audio');
-        audio.id = `sfu-audio-${userId}`;
-        audio.srcObject = remoteStream;
-        audio.autoplay = true;
-        audio.playsInline = true;
-        audio.muted = isDeafened;
-        audio.volume = Math.min(getEffectivePlaybackVolume({
-            userVolume: userVolumes[userId] ?? 100
-        }), 1);
-        audio.style.display = 'none';
-        document.body.appendChild(audio);
-        audio.play().catch(() => { /* unlocked by user interaction */ });
-        void applyAudioOutputDevice({
-            sinkId: selectedAudioOutput,
-            audioElement: audio,
-            remoteAudioContextRef
-        });
-        return audio;
+        disconnectNode(audio._source);
+        disconnectNode(audio._gainNode);
+        audio._source = audio._gainNode = null;
+        console.error('[SFU] Web Audio unavailable; playback capped at 100%:', error);
     }
-};
-
-export const adjustRemoteUserVolume = ({
-    userId,
-    volume,
-    connectedPeer,
-    remoteGainNodeRef,
-    remoteAudiosRef,
-    remoteAudioContextRef,
-    isDeafened = false
-}) => {
-    if (connectedPeer === userId && remoteGainNodeRef.current) {
-        remoteGainNodeRef.current.gain.value = isDeafened ? 0 : getEffectivePlaybackVolume({
-            userVolume: volume
-        });
-    }
-
-    const sfuUserData = remoteAudiosRef.current.get(userId);
-    if (!sfuUserData?.audioElement) return;
-
-    const effectiveVolume = isDeafened ? 0 : getEffectivePlaybackVolume({
-        userVolume: volume
-    });
-
-    if (sfuUserData.audioElement._gainNode) {
-        if (!isDeafened && remoteAudioContextRef.current?.state === 'suspended') {
-            remoteAudioContextRef.current.resume().catch(() => { /* noop resume */ });
-        }
-        sfuUserData.audioElement._gainNode.gain.value = effectiveVolume;
-        return;
-    }
-
-    if (!sfuUserData.gainNode) {
-        try {
-            const ctx = ensureSharedAudioContext(remoteAudioContextRef);
-
-            if (!isDeafened && ctx.state === 'suspended') {
-                ctx.resume().catch(() => {
-                    /* noop resume */
-                });
-            }
-
-            const source = ctx.createMediaElementSource(sfuUserData.audioElement);
-            const gainNode = ctx.createGain();
-            const masterLimiter = ensureMasterLimiter(ctx);
-            source.connect(gainNode);
-            gainNode.connect(masterLimiter);
-
-            sfuUserData.gainNode = gainNode;
-            sfuUserData.audioContext = ctx;
-            sfuUserData.audioElement.volume = 1;
-        } catch (error) {
-            console.warn('[SFU] Failed to create GainNode, falling back to volume:', error);
-            sfuUserData.audioElement.volume = Math.min(effectiveVolume, 1);
-        }
-    }
-
-    if (!isDeafened && sfuUserData.audioContext?.state === 'suspended') {
-        sfuUserData.audioContext.resume().catch(() => { /* noop resume */ });
-    }
-
-    if (sfuUserData.gainNode) {
-        sfuUserData.gainNode.gain.value = effectiveVolume;
-    } else {
-        sfuUserData.audioElement.volume = Math.min(effectiveVolume, 1);
-    }
+    updatePlayback(audio, userVolumes[userId], isDeafened, levelEnabled);
+    void routeOutput(audio._gainNode ? remoteAudioContextRef.current : audio, selectedAudioOutput);
+    document.body.appendChild(audio);
+    audio.play().catch(() => {});
+    return audio;
 };
 
 export const syncRemotePlaybackVolume = ({
-    userVolumes = {},
-    connectedPeer,
-    remoteGainNodeRef,
-    remoteAudiosRef,
-    remoteAudioContextRef,
-    isDeafened = false
+    userVolumes = {}, remoteAudiosRef, remoteAudioContextRef, isDeafened = false, leveledPeers = {}
 }) => {
-    if (connectedPeer && remoteGainNodeRef.current) {
-        remoteGainNodeRef.current.gain.value = isDeafened ? 0 : getEffectivePlaybackVolume({
-            userVolume: userVolumes[connectedPeer] ?? 100
-        });
-    }
-
-    remoteAudiosRef.current?.forEach((userData, userId) => {
-        if (!userData?.audioElement) return;
-
-        const effectiveVolume = isDeafened ? 0 : getEffectivePlaybackVolume({
-            userVolume: userVolumes[userId] ?? 100
-        });
-
-        if (userData.audioElement._gainNode) {
-            if (!isDeafened && remoteAudioContextRef.current?.state === 'suspended') {
-                remoteAudioContextRef.current.resume().catch(() => { /* noop resume */ });
-            }
-            userData.audioElement._gainNode.gain.value = effectiveVolume;
-        } else if (userData.gainNode) {
-            if (!isDeafened && userData.audioContext?.state === 'suspended') {
-                userData.audioContext.resume().catch(() => { /* noop resume */ });
-            }
-            userData.gainNode.gain.value = effectiveVolume;
-        } else {
-            userData.audioElement.volume = Math.min(effectiveVolume, 1);
-        }
+    const ctx = remoteAudioContextRef.current;
+    remoteAudiosRef.current.forEach(({ audioElement }, peerId) => {
+        if (audioElement) updatePlayback(audioElement, userVolumes[peerId], isDeafened, !!leveledPeers[peerId]);
     });
+    if (!ctx || ctx.state === 'closed') return;
+    // A previous suspend may still be pending when the user unmutes.
+    const changed = ctx.__jinvoiceDeafened !== undefined && ctx.__jinvoiceDeafened !== isDeafened;
+    ctx.__jinvoiceDeafened = isDeafened;
+    if (isDeafened && (changed || ctx.state === 'running')) ctx.suspend().catch(() => {});
+    if (!isDeafened && (changed || ctx.state === 'suspended')) ctx.resume().catch(() => {});
+};
+
+// Meter taps do not feed the destination. Only the open member menu owns them.
+export const observePlayback = (audio, report) => {
+    if (!audio?._gainNode) {
+        report({ fallback: Boolean(audio) });
+        return;
+    }
+    const taps = [audio._source, audio._gainNode].map(node => {
+        const analyser = node.context.createAnalyser();
+        analyser.fftSize = 4096;
+        node.connect(analyser);
+        const data = new Float32Array(analyser.fftSize);
+        return {
+            read() {
+                analyser.getFloatTimeDomainData(data);
+                let peak = 0;
+                for (const sample of data) peak = Math.max(peak, Math.abs(sample));
+                return peak ? Math.round(20 * Math.log10(peak)) : null;
+            },
+            close() { node.disconnect(analyser); }
+        };
+    });
+    const tick = () => report({ input: taps[0].read(), output: taps[1].read(), fallback: false });
+    tick();
+    const timer = setInterval(tick, 150);
+    return () => {
+        clearInterval(timer);
+        taps.forEach(tap => { try { tap.close(); } catch { /* track already removed */ } });
+    };
 };

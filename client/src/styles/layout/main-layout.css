@@ -822,6 +822,22 @@
     font-size: 0.74rem;
 }
 
+.member-playback {
+    display: grid;
+    gap: 0.4rem;
+    margin-top: 0.65rem;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.member-playback label {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    accent-color: var(--primary);
+    cursor: pointer;
+}
+
 .channel-context-menu__range {
     width: 100%;
     accent-color: var(--primary);
@@ -1606,7 +1622,6 @@
     height: 8px;
     border-radius: 999px;
     background: currentColor;
-    animation: pulse 1.6s infinite;
 }
 
 .room-home-overview__grid {
@@ -2321,7 +2336,6 @@
         height: 8px;
         border-radius: 999px;
         background: currentColor;
-        animation: pulse 1.6s infinite;
     }
 
     .mobile-channel-section {
@@ -2422,7 +2436,6 @@
     .mobile-stage-card__status.live {
         background: rgba(69, 214, 197, 0.14);
         color: var(--success);
-        box-shadow: 0 0 14px rgba(69, 214, 197, 0.12);
     }
 
     .room-manager-shell {
@@ -2682,7 +2695,7 @@
 
     .user-controls .control-btn.active {
         background: linear-gradient(180deg, rgba(69, 214, 197, 0.2), rgba(31, 184, 171, 0.12));
-        box-shadow: 0 0 18px rgba(69, 214, 197, 0.14);
+        box-shadow: none;
     }
 
     .user-avatar-large {

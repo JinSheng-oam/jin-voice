@@ -2,6 +2,27 @@ const { registerChatHandlers } = require('../socket/chatHandlers');
 const { registerPeerHandlers } = require('../socket/peerHandlers');
 const { registerRoomHandlers } = require('../socket/roomHandlers');
 const { registerSfuHandlers } = require('../socket/sfuHandlers');
+
+test.each(['close', 'replace'])('a delayed SFU start cannot undo %s', async action => {
+    const handlers = {};
+    const socket = { id: 'socket', on: (event, fn) => { handlers[event] = fn; } };
+    const room = { beginPeerSession: jest.fn(), getRouterRtpCapabilities: jest.fn(), removePeer: jest.fn() };
+    let finish;
+    const getOrCreateRoom = jest.fn().mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+        .mockResolvedValue(room);
+    registerSfuHandlers(socket, {
+        requireActiveRoomMember: () => true, normalizeSfuSessionId: id => id,
+        userIdMap: new Map([['socket', 'peer']]),
+        mediasoupManager: { getOrCreateRoom, getRoom: () => room, removeRoomIfEmpty: jest.fn() }
+    });
+    const original = { roomId: 'room', sfuSessionId: 'old' };
+    const first = handlers.startSfuSession(original);
+    if (action === 'close') handlers.closeSfuSession(original);
+    else await handlers.startSfuSession({ ...original, sfuSessionId: 'new' });
+    finish(room);
+    await first;
+    expect(room.beginPeerSession.mock.calls).toEqual(action === 'close' ? [] : [['peer', 'new']]);
+});
 const { createSocketRuntime } = require('../socket/socketRuntime');
 
 const collectEvents = (register, dependencies = {}) => {
@@ -222,12 +243,13 @@ describe('Socket module contracts', () => {
         });
 
         const first = handlers.joinRoom({ roomId: 'room-a' });
-        const second = handlers.joinRoom({ roomId: 'room-b' });
+        const second = handlers.joinRoom({ roomId: 'room-b', requestId: 2 });
         await Promise.resolve();
         expect(findUnique).toHaveBeenCalledTimes(1);
         finishFirstLookup({ id: 'room-a', name: 'room-a' });
         await Promise.all([first, second]);
         expect(currentRoom).toBe('room-b');
+        expect(socket.emit).toHaveBeenCalledWith('roomJoined', expect.objectContaining({ roomId: 'room-b', requestId: 2 }));
         expect(socket.emit.mock.calls.filter(([event]) => event === 'roomJoined').map(([, payload]) => payload.roomId))
             .toEqual(['room-a', 'room-b']);
 

@@ -107,7 +107,7 @@ const registerRoomHandlers = (socket, {
         }
     }));
 
-    socket.on('joinRoom', ({ roomId, password }, callback = () => {}) => runRoomTransition(async () => {
+    socket.on('joinRoom', ({ roomId, password, requestId }, callback = () => {}) => runRoomTransition(async () => {
         if (isSocketDisconnected()) return;
         if (!checkSocketRateLimit(socket, 'join-room', 20)) {
             socket.emit('roomError', { message: 'Too many join attempts. Please try again later.' });
@@ -181,6 +181,7 @@ const registerRoomHandlers = (socket, {
             socket.emit('roomJoined', {
                 roomId,
                 roomName: room.name,
+                ...(Number.isSafeInteger(requestId) ? { requestId } : {}),
                 users
             });
 

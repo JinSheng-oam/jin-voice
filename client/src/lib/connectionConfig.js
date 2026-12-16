@@ -7,6 +7,64 @@ const STUN_SERVERS = [
 
 let runtimeIceServers = null;
 
+const ICE_HOSTNAME_PATTERN = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/iu;
+
+const normalizeIceHost = (value = '') => {
+    const candidate = String(value).trim();
+    if (!candidate) return '';
+
+    try {
+        const url = new URL(candidate.includes('://') ? candidate : `turn://${candidate}`);
+        if (
+            !['http:', 'https:', 'turn:', 'turns:'].includes(url.protocol) ||
+            url.username ||
+            url.password ||
+            url.port ||
+            (url.pathname && url.pathname !== '/') ||
+            url.search ||
+            url.hash
+        ) {
+            return '';
+        }
+
+        const hostname = url.hostname.replace(/^\[|\]$/gu, '');
+        if (hostname.includes(':')) return `[${hostname}]`;
+        return ICE_HOSTNAME_PATTERN.test(hostname) ? hostname : '';
+    } catch {
+        return '';
+    }
+};
+
+const isValidIceUrl = (value) => {
+    const candidate = String(value || '').trim();
+    const match = candidate.match(/^(stun|stuns|turn|turns):([^\s]+)$/iu);
+    if (!match || match[2].includes('://')) return false;
+
+    try {
+        const parsed = new URL(`http://${match[2]}`);
+        return Boolean(parsed.hostname) && (!parsed.pathname || parsed.pathname === '/');
+    } catch {
+        return false;
+    }
+};
+
+const normalizeIceServers = (servers) => (Array.isArray(servers) ? servers : [])
+    .map((server) => {
+        if (typeof server === 'string') {
+            return isValidIceUrl(server) ? server.trim() : null;
+        }
+        if (!server || typeof server !== 'object') return null;
+
+        const rawUrls = Array.isArray(server.urls) ? server.urls : [server.urls];
+        const urls = rawUrls.filter(isValidIceUrl).map((url) => url.trim());
+        if (!urls.length) return null;
+        return {
+            ...server,
+            urls: Array.isArray(server.urls) ? urls : urls[0]
+        };
+    })
+    .filter(Boolean);
+
 export const getSocketUrl = () => {
     if (window.jinvoiceDesktop?.serverUrl) return window.jinvoiceDesktop.serverUrl;
     if (import.meta.env.VITE_SERVER_URL) return import.meta.env.VITE_SERVER_URL;
@@ -22,12 +80,13 @@ export const resolveApiAssetUrl = (url = '') => {
 };
 
 export const setRuntimeIceServers = (iceServers) => {
-    if (!Array.isArray(iceServers) || iceServers.length === 0) {
+    const normalizedServers = normalizeIceServers(iceServers);
+    if (normalizedServers.length === 0) {
         runtimeIceServers = null;
         return;
     }
 
-    runtimeIceServers = iceServers;
+    runtimeIceServers = normalizedServers;
 };
 
 export const loadRuntimeConnectionConfig = async () => {
@@ -42,18 +101,6 @@ export const loadRuntimeConnectionConfig = async () => {
     const config = await response.json();
     setRuntimeIceServers(config?.connection?.iceServers);
     return createIceServers();
-};
-
-const normalizeIceHost = (value = '') => {
-    const candidate = String(value).trim();
-    if (!candidate) return '';
-
-    try {
-        const url = new URL(candidate.includes('://') ? candidate : `turn://${candidate}`);
-        return url.hostname;
-    } catch {
-        return '';
-    }
 };
 
 export const getTurnServerHost = () => {
@@ -89,3 +136,5 @@ export const createIceServers = () => {
 
     return { iceServers, iceCandidatePoolSize: 10 };
 };
+
+export { normalizeIceHost, normalizeIceServers };

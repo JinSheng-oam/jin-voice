@@ -3,8 +3,17 @@ import {
     configureVoiceLimiter,
     normalizeVoiceActivationThreshold,
     getPlaybackGainValue,
+    sliderToVolume,
+    volumeToSlider,
     getVoiceTransmissionDecision
 } from '../audioUtils';
+
+test('member volume slider preserves saved values and scale marks', () => {
+    expect([0, 100, 200, 300].map(sliderToVolume)).toEqual([0, 100, 500, 1500]);
+    for (const value of [0, 55, 100, 273, 500, 900, 1500]) {
+        expect(sliderToVolume(volumeToSlider(value))).toBeCloseTo(value);
+    }
+});
 
 describe('configureVoiceLimiter', () => {
     test('configures a fast protective limiter', () => {
@@ -76,7 +85,7 @@ describe('getPlaybackGainValue', () => {
         expect(result).toBeGreaterThan(1);
     });
 
-    test('音量 500 返回 5（最大放大）', () => {
+    test('音量 500 保持原来的 5 倍增益', () => {
         expect(getPlaybackGainValue(500)).toBe(5);
     });
 
@@ -88,8 +97,9 @@ describe('getPlaybackGainValue', () => {
         expect(getPlaybackGainValue(-10)).toBe(0);
     });
 
-    test('超过 500 clamp 到 500', () => {
-        expect(getPlaybackGainValue(999)).toBe(getPlaybackGainValue(500));
+    test('安静成员可额外放大，最高 15 倍', () => {
+        expect(getPlaybackGainValue(1000)).toBe(10);
+        expect(getPlaybackGainValue(2000)).toBe(15);
     });
 
     test('0-100 段是单调递增的', () => {

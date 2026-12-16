@@ -23,7 +23,8 @@ class MediasoupClient {
         this.recvTransport = null;
         this.producer = null;
         this.consumers = new Map(); // Map<producerId, { consumer, peerId }>
-        this.pendingConsumerIds = new Set();
+        this.pendingConsumerIds = new Map();
+        this.consumerRetries = new Map();
         this.roomId = null;
         this.peerId = null;
         this.onNewConsumer = null; // 回调：新的音频源
@@ -90,8 +91,8 @@ class MediasoupClient {
 
             this._detachRoomListeners();
 
-            this._onNewProducer = async ({ peerId: producerPeerId, producerId }) => {
-                await this.consumeProducer(producerId, producerPeerId);
+            this._onNewProducer = ({ peerId: producerPeerId, producerId }) => {
+                this._subscribe(producerId, producerPeerId);
             };
 
             this._onProducerClosed = ({ producerId }) => {
@@ -108,12 +109,12 @@ class MediasoupClient {
             this._assertActive(sessionId);
             if (producersError) throw new Error(producersError);
 
-            for (const { peerId: producerPeerId, producerId } of producers) {
-                await this.consumeProducer(producerId, producerPeerId);
-            }
-
             this._isJoining = false;
             this._isJoined = true;
+            // A slow receiver must not hold up the local microphone.
+            for (const { peerId: producerPeerId, producerId } of producers) {
+                this._subscribe(producerId, producerPeerId);
+            }
         } catch (error) {
             if (this._sessionId === sessionId) {
                 this._isJoining = false;
@@ -137,6 +138,8 @@ class MediasoupClient {
 
         this._producePromise = sendTransport.produce({
             track,
+            // The capture pipeline owns this track across SFU reconnects.
+            stopTracks: false,
             codecOptions: {
                 opusStereo: false,
                 // Voice activation already handles intentional silence. Keeping Opus active
@@ -352,13 +355,32 @@ class MediasoupClient {
     }
 
     // 订阅其他人的音频
+    _subscribe(producerId, peerId, attempt = 0) {
+        if (this._isClosed || this.consumerRetries.has(producerId)) return;
+        const session = this._sessionId;
+        this.consumeProducer(producerId, peerId).catch(error => {
+            if (!this._isActive(session) || this.consumers.has(producerId)) return;
+            if (attempt >= 2) {
+                this.onSubscriptionError?.(peerId, error);
+                return;
+            }
+            const timer = setTimeout(() => {
+                this.consumerRetries.delete(producerId);
+                if (this._isActive(session)) this._subscribe(producerId, peerId, attempt + 1);
+            }, 700 * (attempt + 1));
+            this.consumerRetries.set(producerId, timer);
+        });
+    }
+
     async consumeProducer(producerId, producerPeerId) {
         if (!this.recvTransport) return;
         if (this.consumers.has(producerId) || this.pendingConsumerIds.has(producerId)) {
             return;
         }
 
-        this.pendingConsumerIds.add(producerId);
+        const request = Symbol();
+        this.pendingConsumerIds.set(producerId, request);
+        const isPending = () => this.pendingConsumerIds.get(producerId) === request;
         const sessionId = this._sessionId;
         const sfuSessionId = this._sfuSessionId;
         const recvTransport = this.recvTransport;
@@ -372,10 +394,8 @@ class MediasoupClient {
                 rtpCapabilities: this.device.rtpCapabilities
             });
 
-            if (error) {
-                console.error('[MediasoupClient] Consume error:', error);
-                return;
-            }
+            if (!isPending()) return;
+            if (error) throw new Error(error);
 
             this._assertActive(sessionId);
             if (this.recvTransport !== recvTransport || this._sfuSessionId !== sfuSessionId) {
@@ -390,6 +410,7 @@ class MediasoupClient {
             });
 
             if (
+                !isPending() ||
                 !this._isActive(sessionId) ||
                 this.recvTransport !== recvTransport ||
                 this._sfuSessionId !== sfuSessionId
@@ -413,8 +434,10 @@ class MediasoupClient {
             consumer.on('transportclose', () => {
                 this._closeConsumer(producerId);
             });
+        } catch (error) {
+            if (isPending() && this._isActive(sessionId)) throw error;
         } finally {
-            this.pendingConsumerIds.delete(producerId);
+            if (isPending()) this.pendingConsumerIds.delete(producerId);
         }
     }
 
@@ -467,6 +490,8 @@ class MediasoupClient {
             packetsDiscarded: 0, peerCount: 0, lastUpdatedAt: 0, lastError: null
         };
         this.pendingConsumerIds.clear();
+        for (const timer of this.consumerRetries.values()) clearTimeout(timer);
+        this.consumerRetries.clear();
 
         this._detachRoomListeners();
 
@@ -567,8 +592,8 @@ class MediasoupClient {
 
         // 监听连接状态
         sendTransport.on('connectionstatechange', (state) => {
-            if (state === 'failed') {
-                console.error('[MediasoupClient] Send Transport FAILED. Firewalls might be blocking UDP/TCP ports 40000-40100.');
+            if (state === 'failed' && this._isActive(sessionId) && this.sendTransport === sendTransport) {
+                this.onTransportFailure?.('发送');
             }
         });
     }
@@ -629,19 +654,21 @@ class MediasoupClient {
 
         // 监听连接状态
         recvTransport.on('connectionstatechange', (state) => {
-            if (state === 'failed') {
-                console.error('[MediasoupClient] Recv Transport FAILED. Check server "announcedIp" and Firewall.');
+            if (state === 'failed' && this._isActive(sessionId) && this.recvTransport === recvTransport) {
+                this.onTransportFailure?.('接收');
             }
         });
     }
 
     _closeConsumer(producerId) {
+        clearTimeout(this.consumerRetries.get(producerId));
+        this.consumerRetries.delete(producerId);
+        this.pendingConsumerIds.delete(producerId);
         const consumerData = this.consumers.get(producerId);
         if (!consumerData) return;
 
         consumerData.consumer.close();
         this.consumers.delete(producerId);
-        this.pendingConsumerIds.delete(producerId);
 
         if (this.onConsumerClosed) {
             this.onConsumerClosed(consumerData.peerId, producerId);

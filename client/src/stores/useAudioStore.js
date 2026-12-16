@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { MAX_MEMBER_VOLUME } from '../lib/audioUtils';
 import { persist } from 'zustand/middleware';
 import { AUDIO_PROCESSING_MODES, sanitizeAudioProcessingMode } from '../lib/audioProcessing';
 import { getAudioPreset } from '../lib/audioPresets';
@@ -10,9 +11,9 @@ const clampNumber = (value, min, max, fallback) => {
 };
 
 const sanitizeUserVolumes = (userVolumes = {}) => Object.fromEntries(
-    Object.entries(userVolumes || {}).map(([userId, volume]) => [
+    Object.entries(userVolumes || {}).slice(-200).map(([userId, volume]) => [
         userId,
-        clampNumber(volume, 0, 500, 100)
+        clampNumber(volume, 0, MAX_MEMBER_VOLUME, 100)
     ])
 );
 
@@ -117,10 +118,10 @@ const useAudioStore = create(
 
             userVolumes: {},
             setUserVolume: (userId, volume) => set((state) => ({
-                userVolumes: {
+                userVolumes: sanitizeUserVolumes({
                     ...state.userVolumes,
-                    [userId]: clampNumber(volume, 0, 500, 100)
-                }
+                    [userId]: clampNumber(volume, 0, MAX_MEMBER_VOLUME, 100)
+                })
             })),
 
             isMuted: true,
@@ -148,7 +149,8 @@ const useAudioStore = create(
                 voiceActivationNoiseTolerance: state.voiceActivationNoiseTolerance,
                 selfMonitorEnabled: state.selfMonitorEnabled,
                 selfMonitorVolume: state.selfMonitorVolume,
-                userVolumes: state.userVolumes,
+                userVolumes: Object.fromEntries(Object.entries(state.userVolumes)
+                    .filter(([key]) => key.startsWith('account:'))),
             }),
             merge: (persistedState, currentState) => sanitizePersistedAudioSettings({
                 ...currentState,

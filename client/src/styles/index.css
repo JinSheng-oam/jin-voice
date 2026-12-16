@@ -260,7 +260,6 @@ p {
     height: 8px;
     border-radius: 999px;
     background: var(--primary);
-    animation: pulse 1.8s infinite;
 }
 
 .loading-workspace__grid {
@@ -806,18 +805,6 @@ p {
 
 ::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.2);
-}
-
-@keyframes pulse {
-    0%, 100% {
-        opacity: 1;
-        transform: scale(1);
-    }
-
-    50% {
-        opacity: 0.45;
-        transform: scale(0.92);
-    }
 }
 
 @keyframes fadeIn {

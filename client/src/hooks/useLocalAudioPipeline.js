@@ -9,11 +9,9 @@ import {
     sanitizeAudioProcessingMode,
     supportsAiNoiseSuppression
 } from '../lib/audioProcessing';
-import { adjustRemoteUserVolume } from '../lib/remoteAudio';
 import { configureVoiceLimiter, getVoiceTransmissionDecision } from '../lib/audioUtils';
 import { useAudioControlRefs } from './audio/useAudioControlRefs';
 import { useAudioProcessingStatus } from './audio/useAudioProcessingStatus';
-import { useRemoteAudioPlayback } from './audio/useRemoteAudioPlayback';
 import { useMicrophoneSwitch } from './audio/useMicrophoneSwitch';
 import { useStreamVolumeMonitoring } from './audio/useStreamVolumeMonitoring';
 import { useOutgoingTrackRecovery } from './audio/useOutgoingTrackRecovery';
@@ -41,16 +39,11 @@ export const useLocalAudioPipeline = ({
     connectionRef,
     mediasoupClientRef,
     remoteAudioContextRef,
-    remoteGainNodeRef,
-    remoteAudiosRef,
-    connectedPeer,
     isMuted,
-    isDeafened,
     selectedAudioInput,
     selectedAudioOutput,
     microphoneEnhancementEnabled,
     audioProcessingMode,
-    userVolumes,
     voiceActivationEnabled,
     voiceActivationThreshold,
     pushToTalkEnabled,
@@ -64,8 +57,7 @@ export const useLocalAudioPipeline = ({
     setAudioDeviceNotice,
     setSelectedAudioInput,
     setSelectedAudioOutput,
-    setMicVolume,
-    setUserVolume
+    setMicVolume
 }) => {
     const [voiceTransmissionState, setVoiceTransmissionState] = useState('live');
     const audioContextRef = useRef(null);
@@ -990,11 +982,6 @@ export const useLocalAudioPipeline = ({
         syncStreamMuteState(stream, isMuted);
     }, [isMuted, stream, syncStreamMuteState]);
 
-    useRemoteAudioPlayback({
-        connectedPeer, isDeafened, remoteAudioContextRef, remoteAudiosRef,
-        remoteGainNodeRef, selectedAudioOutput, userVolumes
-    });
-
     useLocalMonitorPlayback({
         selectedAudioOutput,
         selfMonitorEnabled, selfMonitorVolume, stream, ensureLocalMonitorAudio,
@@ -1060,22 +1047,8 @@ export const useLocalAudioPipeline = ({
             audioProcessingRuntimeRef.current.effectiveMode === AUDIO_PROCESSING_MODES.AI
     }), [audioProcessingRuntimeRef, microphoneEnhancementEnabled, remoteAudioContextRef]);
 
-    const adjustUserVolume = useCallback((userId, volume) => {
-        setUserVolume(userId, volume);
-        adjustRemoteUserVolume({
-            userId,
-            volume,
-            connectedPeer,
-            remoteGainNodeRef,
-            remoteAudiosRef,
-            remoteAudioContextRef,
-            isDeafened
-        });
-    }, [connectedPeer, isDeafened, remoteAudioContextRef, remoteAudiosRef, remoteGainNodeRef, setUserVolume]);
-
     return {
         audioContextRef,
-        adjustUserVolume,
         audioProcessingStatus,
         voiceTransmissionState,
         getAudioPipelineDiagnostics
