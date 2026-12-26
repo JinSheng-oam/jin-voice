@@ -8,6 +8,22 @@ permissions:
   contents: read
 
 jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: server-go/go.sum
+      - working-directory: server-go
+        run: |
+          go mod verify
+          go vet ./...
+          go test -race ./...
+          CGO_ENABLED=0 go build -trimpath .
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -37,7 +53,7 @@ jobs:
 
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: test
+    needs: [test, go]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
@@ -151,6 +167,7 @@ jobs:
         if: env.SKIP_DEPLOY != 'true'
         run: |
           docker pull "$IMAGE_TAG"
+          docker run --rm -e MEDIASOUP_ANNOUNCED_IP=127.0.0.1 --entrypoint /usr/local/bin/jinvoice-voice "$IMAGE_TAG" voice-worker | grep -F '"event":"ready"'
           docker run --rm --entrypoint sh "$IMAGE_TAG" -c 'test "$(readlink -f /app/server/prisma/../data)" = /app/data'
 
       - name: Configure SSH

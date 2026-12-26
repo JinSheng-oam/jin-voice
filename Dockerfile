@@ -1,3 +1,10 @@
+FROM golang:1.26-bookworm AS voice-builder
+WORKDIR /src
+COPY server-go/go.mod server-go/go.sum ./
+RUN go mod download
+COPY server-go/*.go ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /jinvoice-voice .
+
 # 前端构建阶段：pnpm 工作区，使用仓库根 pnpm-lock.yaml
 FROM node:22-bookworm-slim AS client-builder
 
@@ -55,6 +62,8 @@ COPY --from=server-deps /app/node_modules ./node_modules
 COPY --from=server-deps /app/server/node_modules ./server/node_modules
 COPY server/ ./server/
 COPY --from=client-builder /src/client/dist ./server/public/
+COPY --from=voice-builder /jinvoice-voice /usr/local/bin/jinvoice-voice
+ENV JINVOICE_VOICE_WORKER=/usr/local/bin/jinvoice-voice
 
 # Prisma resolves file:../data/dev.db from /app/server/prisma; keep it on the existing /app/data volume.
 RUN mkdir -p /app/data && ln -s /app/data /app/server/data

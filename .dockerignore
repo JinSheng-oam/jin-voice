@@ -3,6 +3,8 @@ client/dist
 dist_release
 dist_desktop
 server/data
+server-go/data
+server-go/server-go*
 server/.env
 **/*.db
 **/*.db-journal

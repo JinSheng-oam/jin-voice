@@ -1,0 +1,105 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+func TestWebSocketRooms(t *testing.T) {
+	db := testDatabase(t)
+	srv := httptest.NewServer(routes(time.Now(), db, true))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	token := strings.Repeat("a", 64)
+	if _, err := db.Exec("INSERT INTO Session(id,userId,tokenHash,expiresAt) VALUES('s','admin',?,?)", digest(token), time.Now().Add(time.Hour).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	connect := func(login bool) *websocket.Conn {
+		options := &websocket.DialOptions{HTTPHeader: http.Header{}}
+		if login {
+			options.HTTPHeader.Set("Cookie", goCookie+"="+token)
+		}
+		c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		return c
+	}
+	a, b := connect(true), connect(false)
+	read := func(c *websocket.Conn, name string) any {
+		t.Helper()
+		for {
+			var ev event
+			if err := wsjson.Read(ctx, c, &ev); err != nil {
+				t.Fatal(err)
+			}
+			if ev.Event == name {
+				return ev.Data
+			}
+			switch ev.Event {
+			case "me", "roomsUpdated", "roomUsers":
+				continue
+			}
+			t.Fatalf("unexpected event waiting for %s: %+v", name, ev)
+		}
+	}
+	send := func(c *websocket.Conn, name string, data any) {
+		t.Helper()
+		if err := wsjson.Write(ctx, c, event{name, data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(a, "createRoom", map[string]any{"roomName": "测试", "isPrivate": true, "password": "abc"})
+	id := read(a, "roomCreated").(map[string]any)["roomId"]
+	if read(a, "roomJoined").(map[string]any)["roomId"] != id {
+		t.Fatal("join mismatch")
+	}
+	send(a, "sendMessage", map[string]string{"text": "before join"})
+	read(a, "receiveMessage")
+	send(b, "joinRoom", map[string]any{"roomId": id})
+	read(b, "roomError")
+	send(b, "joinRoom", map[string]any{"roomId": id, "password": "abc"})
+	read(b, "roomJoined")
+	send(b, "sendMessage", map[string]string{"text": "hello", "sender": "admin"})
+	msg := read(a, "receiveMessage").(map[string]any)
+	if msg["sender"] == "admin" || msg["text"] != "hello" {
+		t.Fatal(msg)
+	}
+	read(b, "receiveMessage")
+	send(b, "leaveRoom", nil)
+	read(b, "roomLeft")
+	send(a, "sendMessage", map[string]string{"text": "private"})
+	read(a, "receiveMessage")
+	send(b, "sendMessage", map[string]string{"text": "not in room"})
+	read(b, "roomError")
+	req, err := http.NewRequestWithContext(ctx, "POST", srv.URL+"/api/auth/logout", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: goCookie, Value: token})
+	res, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatal(res.Status)
+	}
+	for {
+		if _, _, err := a.Read(ctx); err != nil {
+			if ctx.Err() != nil {
+				t.Fatal(ctx.Err())
+			}
+			break
+		}
+	}
+}

@@ -66,6 +66,7 @@ const normalizeIceServers = (servers) => (Array.isArray(servers) ? servers : [])
     .filter(Boolean);
 
 export const getSocketUrl = () => {
+    if (import.meta.env.DEV && import.meta.env.VITE_GO_BACKEND === '1') return window.location.origin;
     if (window.jinvoiceDesktop?.serverUrl) return window.jinvoiceDesktop.serverUrl;
     if (import.meta.env.VITE_SERVER_URL) return import.meta.env.VITE_SERVER_URL;
 

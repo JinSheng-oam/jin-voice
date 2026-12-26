@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import MediasoupClient from '../mediasoup/MediasoupClient';
+import { GoVoiceClient } from '../lib/goVoiceClient';
 import { cleanupRemoteAudioEntry, playRemoteStream } from '../lib/remoteAudio';
 import { canJoinSfuRoom, getSfuProduceReadiness } from '../lib/sfuAudioState';
 import { recordClientMetric } from '../lib/telemetry';
@@ -114,11 +115,14 @@ export const useSfuRoomAudio = ({
     }, [isDeafenedRef, leveledPeersRef, remoteAudioContextRef, removeRemoteAudioEntry, storeRemoteAudioEntry, userVolumesRef]);
 
     const createManagedClient = useCallback(() => {
-        const msClient = new MediasoupClient(socket, iceServersRef.current?.iceServers || null);
+        const servers = iceServersRef.current?.iceServers;
+        const msClient = socket.goRoom === selectedRoomId && selectedRoomId
+            ? new GoVoiceClient(socket, servers || [])
+            : socket.createVoiceClient?.() ?? new MediasoupClient(socket, servers || null);
         mediasoupClientRef.current = msClient;
         attachConsumerHandlers(msClient);
         return msClient;
-    }, [attachConsumerHandlers, socket]);
+    }, [attachConsumerHandlers, socket, selectedRoomId]);
 
     useEffect(() => {
         const handleInteraction = () => {
@@ -158,9 +162,11 @@ export const useSfuRoomAudio = ({
 
         socket.on('sfuUnavailable', handleSfuUnavailable);
         socket.on('sfuRestartRequired', handleSfuRestartRequired);
+        socket.on('goVoiceFallback', handleSfuRestartRequired);
         return () => {
             socket.off('sfuUnavailable', handleSfuUnavailable);
             socket.off('sfuRestartRequired', handleSfuRestartRequired);
+            socket.off('goVoiceFallback', handleSfuRestartRequired);
         };
     }, [cleanupAllRemoteAudios, setConnectionError, socket]);
 

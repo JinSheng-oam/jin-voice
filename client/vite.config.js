@@ -24,11 +24,13 @@ const manualChunks = (id) => {
 }
 
 export default defineConfig(() => {
-  const backendTarget = `http://127.0.0.1:${process.env.JINVOICE_DEV_SERVER_PORT || '6000'}`
+  const go = process.env.VITE_GO_BACKEND === '1'
+  const port = go ? process.env.JINVOICE_GO_PORT || '6100' : process.env.JINVOICE_DEV_SERVER_PORT || '6000'
+  const backendTarget = `http://127.0.0.1:${port}`
   const localProxy = {
     '/api': {
       target: backendTarget,
-      changeOrigin: true,
+      changeOrigin: !go,
     },
     '/socket.io': {
       target: backendTarget,
@@ -41,6 +43,7 @@ export default defineConfig(() => {
     },
   }
 
+  if (go) localProxy['^/ws$'] = { target: backendTarget, ws: true, changeOrigin: false }
   return {
     base: './',
     plugins: [
@@ -61,7 +64,7 @@ export default defineConfig(() => {
       },
     },
     server: {
-      host: true,
+      host: go ? '127.0.0.1' : true,
       port: 5173,
       proxy: localProxy,
     },

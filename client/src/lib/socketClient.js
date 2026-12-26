@@ -1,4 +1,5 @@
 import { io } from 'socket.io-client';
+import { GoSocket } from './goSocket';
 
 const SOCKET_KEY = '__JINVOICE_SOCKET__';
 const SOCKET_URL_KEY = '__JINVOICE_SOCKET_URL__';
@@ -27,6 +28,7 @@ export const getPersistentGuestId = () => {
 const createSocketOptions = () => ({
     withCredentials: true,
     auth: {
+        goVoice: true,
         guestId: getPersistentGuestId()
     }
 });
@@ -47,7 +49,25 @@ export const getSharedSocket = (serverUrl) => {
         existingSocket.disconnect();
     }
 
-    const socket = io(serverUrl, createSocketOptions());
+    const socket = import.meta.env.DEV && import.meta.env.VITE_GO_BACKEND === '1'
+        ? new GoSocket(serverUrl)
+        : io(serverUrl, createSocketOptions());
+    if (!socket.createVoiceClient) {
+        socket.goSources = new Set();
+        const reset = () => {
+            socket.goRoom = null;
+            socket.goSources.clear();
+        };
+        socket.on('disconnect', reset);
+        socket.on('goVoiceRoom', ({ roomId }) => {
+            reset();
+            socket.goRoom = roomId;
+        });
+        socket.on('voiceAvailable', source => socket.goSources.add(source));
+        socket.on('voiceEnded', source => socket.goSources.delete(source));
+        socket.on('goVoiceFallback', reset);
+        socket.on('goVoiceLeft', reset);
+    }
     window[SOCKET_KEY] = socket;
     window[SOCKET_URL_KEY] = serverUrl;
     return socket;

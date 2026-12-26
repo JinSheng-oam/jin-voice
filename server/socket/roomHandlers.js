@@ -9,6 +9,7 @@ const isValidRoomId = (roomId) => (
 );
 
 const registerRoomHandlers = (socket, {
+    goVoice,
     ROOM_CREATE_COOLDOWN_MS, activeRoomUsers, attachSocketToRoom, bcrypt,
     broadcastRoomsUpdated, buildMessagePayload, generateRoomId, getSocketDisplayName, getSocketUserId,
     guestRoomOwners, io, isSocketAdmin, leaveAllRoomsForSocket, leaveRoomHandler,
@@ -94,6 +95,7 @@ const registerRoomHandlers = (socket, {
             const { users } = attachSocketToRoom(socket, roomId, user);
 
             socket.emit('roomCreated', { roomId, roomName: safeRoomName });
+            goVoice?.join(socket,roomId,safeRoomName);
             socket.emit('roomJoined', {
                 roomId,
                 roomName: safeRoomName,
@@ -178,6 +180,7 @@ const registerRoomHandlers = (socket, {
                 users
             });
 
+            goVoice?.join(socket,roomId,room.name);
             socket.emit('roomJoined', {
                 roomId,
                 roomName: room.name,
@@ -288,6 +291,7 @@ const registerRoomHandlers = (socket, {
 
                 const targetSocket = io.sockets.sockets.get(targetSocketId);
                 if (targetSocket) {
+                    goVoice?.leave(targetSocket,roomId);
                     targetSocket.leave(roomId);
                 }
             }

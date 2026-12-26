@@ -9,7 +9,7 @@ const funnyIds = [
     'EchoPilot', 'VelvetPeak', 'MapleSpark', 'SkyLetter', 'OrbitTea', 'DawnThread'
 ];
 
-const createSocketRuntime = ({ io, prisma, mediasoupManager }) => {
+const createSocketRuntime = ({ io, prisma, mediasoupManager, voiceBinary }) => {
     const userIdMap = new Map();
     const reverseIdMap = new Map();
     const activeRoomUsers = new Map();
@@ -248,6 +248,7 @@ const createSocketRuntime = ({ io, prisma, mediasoupManager }) => {
             return;
         }
 
+        goVoice?.leave(socket,roomId);
         activeMap.delete(funId);
 
         if (guestRoomOwners.get(roomId)?.funId === funId) {
@@ -418,8 +419,9 @@ const createSocketRuntime = ({ io, prisma, mediasoupManager }) => {
     };
 
 
+    const goVoice = require('./goVoice').createGoVoice(voiceBinary, {activeRoomUsers,userIdMap,checkSocketRateLimit});
     return {
-        MAX_CHAT_MESSAGE_LENGTH, ROOM_CREATE_COOLDOWN_MS, activeRoomUsers,
+        goVoice, MAX_CHAT_MESSAGE_LENGTH, ROOM_CREATE_COOLDOWN_MS, activeRoomUsers,
         attachSocketToRoom, broadcastRoomsUpdated, buildMessagePayload, canSocketManageRoom, checkSocketRateLimit,
         expireUserSessionsAndNotifySockets, generateFunId, generateRoomId,
         getRoomsList, getSharedPeerContext, getSocketDisplayName, getSocketUserId,

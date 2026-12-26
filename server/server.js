@@ -129,7 +129,7 @@ mediasoupManager.on('recovered', () => {
 });
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const socketRuntime = createSocketRuntime({ io, prisma, mediasoupManager });
+const socketRuntime = createSocketRuntime({ io, prisma, mediasoupManager, voiceBinary: process.env.JINVOICE_VOICE_WORKER });
 const {
     MAX_CHAT_MESSAGE_LENGTH, ROOM_CREATE_COOLDOWN_MS, activeRoomUsers,
     attachSocketToRoom, broadcastRoomsUpdated, buildMessagePayload, canSocketManageRoom, checkSocketRateLimit,
@@ -141,6 +141,7 @@ const {
     requireCurrentSfuSession, reverseIdMap, roomCreateTimestamps,
     syncUserSnapshotToSockets, unregisterSocketForUser, updateGuestDisplayName, userIdMap
 } = socketRuntime;
+app.get('/api/voice-engine', (req,res) => res.json({goReady: socketRuntime.goVoice?.isReady() || false}));
 
 app.use('/api', createAuthRouter({
     prisma,
@@ -199,6 +200,7 @@ io.on('connection', (socket) => {
     const currentUser = socket.data.user || null;
 
     userIdMap.set(socket.id, funId);
+    socketRuntime.goVoice?.register(socket);
     reverseIdMap.set(funId, socket.id);
     socket.data.guestName = socket.data.guestName || `访客${funId.slice(-4)}`;
     registerSocketForUser(socket, currentUser);
@@ -247,6 +249,7 @@ io.on('connection', (socket) => {
         isSocketAdmin, prisma, privateMessages
     });
     registerRoomHandlers(socket, {
+        goVoice: socketRuntime.goVoice,
         ROOM_CREATE_COOLDOWN_MS, activeRoomUsers, attachSocketToRoom, bcrypt,
         broadcastRoomsUpdated, buildMessagePayload, generateRoomId, getSocketDisplayName, getSocketUserId,
         guestRoomOwners, io, isSocketAdmin, leaveAllRoomsForSocket, leaveRoomHandler,

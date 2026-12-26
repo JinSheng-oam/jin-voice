@@ -1,0 +1,154 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+)
+
+var version = "dev"
+
+type config struct {
+	database string
+	snapshot string
+	addr     string
+	level    slog.Level
+}
+
+func loadConfig(getenv func(string) string) (config, error) {
+	port := getenv("JINVOICE_GO_PORT")
+	if port == "" {
+		port = "6100"
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	if err != nil || n == 0 {
+		return config{}, errors.New("JINVOICE_GO_PORT must be between 1 and 65535")
+	}
+	cfg := config{addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(int(n)))}
+	cfg.snapshot = getenv("JINVOICE_GO_SNAPSHOT")
+	cfg.database = getenv("JINVOICE_GO_DATABASE")
+	if cfg.database != "" && cfg.snapshot != "" {
+		return config{}, errors.New("choose either JINVOICE_GO_DATABASE or JINVOICE_GO_SNAPSHOT")
+	}
+	if v := getenv("JINVOICE_GO_LOG_LEVEL"); v != "" {
+		if err := cfg.level.UnmarshalText([]byte(v)); err != nil {
+			return config{}, fmt.Errorf("JINVOICE_GO_LOG_LEVEL: %w", err)
+		}
+	}
+	return cfg, nil
+}
+
+func routes(start time.Time, db *sql.DB, writable bool) http.Handler {
+	mux := http.NewServeMux()
+	if db != nil {
+		accountRoutes(mux, db, writable)
+	}
+	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
+		status := "not_configured"
+		if db != nil {
+			status = "read_only"
+			if writable {
+				status = "ok"
+			}
+			if err := checkSchema(r.Context(), db); err != nil {
+				slog.Error("snapshot check failed", "error", err)
+				status = "error"
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		err := json.NewEncoder(w).Encode(map[string]any{
+			"status":   "not_ready",
+			"version":  version,
+			"uptime":   time.Since(start).Seconds(),
+			"database": map[string]string{"status": status},
+			"sfu":      map[string]string{"status": "not_configured"},
+		})
+		if err != nil {
+			slog.Error("write health response", "error", err)
+		}
+	})
+	return mux
+}
+
+func serve(ctx context.Context, listener net.Listener, db *sql.DB, writable bool) error {
+	server := &http.Server{
+		Handler:           routes(time.Now(), db, writable),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       time.Minute,
+		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelError),
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	slog.Info("listening", "address", listener.Addr().String(), "version", version)
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		slog.Info("shutting down")
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := server.Shutdown(shutdown); err != nil {
+			return errors.Join(err, server.Close())
+		}
+		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	}
+}
+
+func run() error {
+	if len(os.Args) == 2 && os.Args[1] == "voice-worker" {
+		return voiceWorker()
+	}
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.level})))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	var db *sql.DB
+	writable := cfg.database != ""
+	if cfg.snapshot != "" || writable {
+		path := cfg.snapshot
+		if writable {
+			path = cfg.database
+		}
+		db, err = openDatabase(ctx, path, writable)
+		if err != nil {
+			return fmt.Errorf("open account database: %w", err)
+		}
+		defer db.Close()
+	}
+	listener, err := net.Listen("tcp4", cfg.addr)
+	if err != nil {
+		return err
+	}
+	return serve(ctx, listener, db, writable)
+}
+
+func main() {
+	if err := run(); err != nil {
+		slog.Error("server failed", "error", err)
+		os.Exit(1)
+	}
+}

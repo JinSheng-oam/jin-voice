@@ -9,7 +9,7 @@ module.exports = {
     // mediasoup Worker 配置
     worker: {
         rtcMinPort: 40000,
-        rtcMaxPort: 40100, // 与 Dockerfile EXPOSE 范围对齐
+        rtcMaxPort: process.env.JINVOICE_VOICE_WORKER ? 40099 : 40100,
         logLevel: 'warn',
         logTags: [
             'info',

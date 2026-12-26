@@ -1,0 +1,127 @@
+export class GoVoiceClient {
+    links = new Map();
+
+    constructor(socket, iceServers = []) {
+        this.socket = socket;
+        this.iceServers = iceServers;
+    }
+
+    get currentRoom() {
+        return this.socket.goSources ? this.socket.goRoom : this.socket.room;
+    }
+
+    isActiveFor(roomId, me) {
+        return this.room === roomId && this.me === me && this.currentRoom === roomId;
+    }
+
+    async joinRoom(room, me) {
+        if (this.currentRoom !== room) throw new Error('尚未确认房间');
+        this.room = room;
+        this.me = me;
+        this.socket.on('voiceAvailable', this.subscribe);
+        this.socket.on('voiceEnded', this.closeLink);
+        this.socket.on('voiceAnswer', this.answer);
+        this.socket.on('voiceError', this.failure);
+        for (const source of this.socket.goSources ?? this.socket.sources) this.subscribe(source);
+    }
+
+    answer = ({ sourceId, requestId, sdp }) => {
+        const link = this.links.get(sourceId);
+        if (link?.id !== requestId) return;
+        link.pc.setRemoteDescription({ type: 'answer', sdp }).catch(error => this.fail(sourceId, link, error));
+    };
+
+    failure = ({ requestId, message }) => {
+        for (const [source, link] of this.links) {
+            if (link.id === requestId) this.fail(source, link, new Error(message));
+        }
+    };
+
+    fail(source, link, error) {
+        if (this.links.get(source) !== link) return;
+        this.closeLink(source);
+        if (this.socket.goRoom === this.room) this.socket.emit('goVoiceFailed', { roomId: this.room });
+        if (source !== this.me) this.onSubscriptionError?.(source, error);
+        this.onTransportFailure?.(source === this.me ? '发送' : '接收');
+    }
+
+    closeLink = source => {
+        const link = this.links.get(source);
+        if (!link) return;
+        this.links.delete(source);
+        clearTimeout(link.timer);
+        link.pc.close();
+        if (source === this.me) this.producer = null;
+        else this.onConsumerClosed?.(source, link.id);
+    };
+
+    subscribe = source => {
+        if (source === this.me || this.links.has(source) || this.room !== this.currentRoom) return;
+        this.negotiate(source).catch(error => this.onSubscriptionError?.(source, error));
+    };
+
+    async negotiate(source, track) {
+        const pc = new RTCPeerConnection({ iceServers: this.iceServers });
+        const link = { id: crypto.randomUUID(), pc };
+        this.links.set(source, link);
+        link.timer = setTimeout(() => this.fail(source, link, new Error('语音协商超时')), 10000);
+        pc.onconnectionstatechange = () => {
+            if (pc.connectionState === 'connected') clearTimeout(link.timer);
+            if (pc.connectionState === 'failed') this.fail(source, link, new Error('语音连接失败'));
+        };
+        try {
+            if (track) {
+                link.sender = pc.addTransceiver(track, { direction: 'sendonly' }).sender;
+            } else {
+                pc.addTransceiver('audio', { direction: 'recvonly' });
+                pc.ontrack = e => {
+                    if (this.links.get(source) === link) this.onNewConsumer?.(source, link.id, e.track);
+                };
+            }
+            await pc.setLocalDescription(await pc.createOffer());
+            const send = () => {
+                if (this.links.get(source) !== link || pc.iceGatheringState !== 'complete') return;
+                pc.onicegatheringstatechange = null;
+                this.socket.emit('voiceOffer', {
+                    sourceId: source, requestId: link.id, roomId: this.room, sdp: pc.localDescription.sdp
+                });
+            };
+            pc.onicegatheringstatechange = send;
+            send();
+        } catch (error) {
+            this.fail(source, link, error);
+        }
+    }
+
+    async syncProducer(stream, muted) {
+        const track = stream.getAudioTracks()[0];
+        if (!track || !this.room) return;
+        const link = this.links.get(this.me);
+        if (!link) {
+            // The audio pipeline owns the track. Never stop it or override a closed voice gate.
+            this.producer = {
+                track,
+                paused: false,
+                pause() { this.paused = true; this.track.enabled = false; },
+                resume() { this.paused = false; this.track.enabled = true; }
+            };
+            if (muted || !track.enabled) this.producer.pause();
+            await this.negotiate(this.me, track);
+            return;
+        }
+        const producer = this.producer;
+        producer.track = track;
+        if (muted || !track.enabled) producer.pause();
+        else producer.paused = false;
+        if (link.sender.track !== track) await link.sender.replaceTrack(track);
+    }
+
+    leaveRoom() {
+        this.socket.off('voiceAvailable', this.subscribe);
+        this.socket.off('voiceEnded', this.closeLink);
+        this.socket.off('voiceAnswer', this.answer);
+        this.socket.off('voiceError', this.failure);
+        for (const source of this.links.keys()) this.closeLink(source);
+        this.room = null;
+    }
+}
