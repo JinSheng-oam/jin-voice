@@ -69,6 +69,12 @@ func TestWebSocketRooms(t *testing.T) {
 	read(b, "roomError")
 	send(b, "joinRoom", map[string]any{"roomId": id, "password": "abc"})
 	read(b, "roomJoined")
+	history := read(b, "chatHistory").([]any)
+	if len(history) != 1 || history[0].(map[string]any)["text"] != "before join" {
+		t.Fatal(history)
+	}
+	send(b, "deleteRoom", map[string]any{"roomId": id})
+	read(b, "roomError")
 	send(b, "sendMessage", map[string]string{"text": "hello", "sender": "admin"})
 	msg := read(a, "receiveMessage").(map[string]any)
 	if msg["sender"] == "admin" || msg["text"] != "hello" {

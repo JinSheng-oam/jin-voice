@@ -247,7 +247,10 @@ SHOULD_BUILD="false"
 CURRENT_DOCKER_HASH=""
 CONFIGURED_IMAGE=$(get_configured_image)
 
-if [ -n "$CONFIGURED_IMAGE" ]; then
+if [ -n "${JINVOICE_PREPULLED_IMAGE:-}" ] && [ "$CONFIGURED_IMAGE" = "$JINVOICE_PREPULLED_IMAGE" ]; then
+    docker image inspect "$CONFIGURED_IMAGE" >/dev/null || exit 1
+    echo "使用 CI 预拉取镜像: $CONFIGURED_IMAGE"
+elif [ -n "$CONFIGURED_IMAGE" ]; then
     echo "📥 拉取 GitHub Actions 构建镜像: $CONFIGURED_IMAGE"
     if docker_compose_pull_with_retry jinvoice-sfu; then
         echo "✅ 已拉取 GitHub Actions 构建镜像"

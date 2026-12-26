@@ -49,8 +49,8 @@ export const getSharedSocket = (serverUrl) => {
         existingSocket.disconnect();
     }
 
-    const socket = import.meta.env.DEV && import.meta.env.VITE_GO_BACKEND === '1'
-        ? new GoSocket(serverUrl)
+    const socket = import.meta.env.VITE_GO_BACKEND === '1'
+        ? new GoSocket(serverUrl, getPersistentGuestId())
         : io(serverUrl, createSocketOptions());
     if (!socket.createVoiceClient) {
         socket.goSources = new Set();

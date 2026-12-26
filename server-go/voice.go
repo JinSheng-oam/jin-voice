@@ -72,7 +72,7 @@ func (h *hub) offer(ctx context.Context, p *peer, cmd command) error {
 		p.send("voiceError", map[string]string{"requestId": d.RequestID, "message": reason})
 		return nil
 	}
-	if d.RequestID == "" || len(d.RequestID) > 128 || strings.Count(d.SDP, "\nm=") != 1 || !strings.Contains(d.SDP, "\nm=audio ") {
+	if d.RequestID == "" || len(d.RequestID) > 128 || len(d.SDP) > 32768 || strings.Count(d.SDP, "\nm=") != 1 || !strings.Contains(d.SDP, "\nm=audio ") {
 		return reject("Expected one audio offer.")
 	}
 	h.mu.Lock()

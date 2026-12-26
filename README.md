@@ -12,7 +12,7 @@
   [![CI](https://github.com/JinSheng-oam/jin-voice/actions/workflows/ci.yml/badge.svg)](https://github.com/JinSheng-oam/jin-voice/actions/workflows/ci.yml)
   [![License](https://img.shields.io/github/license/JinSheng-oam/jin-voice)](LICENSE)
   [![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)](package.json)
-  [![mediasoup](https://img.shields.io/badge/WebRTC-mediasoup-6b5cff)](https://mediasoup.org/)
+  [![Pion](https://img.shields.io/badge/WebRTC-Pion-6b5cff)](https://github.com/pion/webrtc)
 </div>
 
 > [!IMPORTANT]
@@ -20,7 +20,7 @@
 
 ## 为什么选择 JinVoice
 
-- **低延迟多人语音** — 所有房间语音统一通过 mediasoup SFU 转发，适合游戏小队和小型社区。
+- **低延迟多人语音** — 所有房间语音统一通过 Pion SFU 转发，适合游戏小队和小型社区。
 - **先确认，再开麦** — 入房前检查设备和静音状态；入房后持续显示真实发送状态、输入电平与连接质量。
 - **完整音频工具箱** — 支持标准降噪、RNNoise AI 降噪、原始输入、语音感应、按键说话、耳返及成员独立音量。
 - **轻量房间协作** — 游客可直接加入，也支持账号、密码房间、邀请链接、房主管理、公共/私聊和图片消息。
@@ -70,18 +70,21 @@ npm run dev:stable
 ```bash
 cp .env.example .env
 cp server/.env.example server/.env
-docker compose up -d --build
+docker compose build jinvoice-sfu
+# 仅首次空库安装运行下一行；已有数据库必须跳过
+docker compose run --rm --no-deps jinvoice-sfu jinvoice init
+docker compose up -d
 ```
 
-启动前至少需要修改公网 IP、管理员凭据和 `TURN_USER`。生产服务默认监听 `5000`，mediasoup 使用 `40000-40100`，TURN 使用 `3478` 和 `49160-49200`。
+启动前至少需要修改公网 IP、管理员凭据和 `TURN_USER`。生产服务默认监听 `5000`，Pion 使用 `40100/UDP`，TURN 使用 `3478` 和 `49160-49200`。
 
 ## 工作方式
 
 ```mermaid
 flowchart LR
-    Client["Web / Windows 客户端"] -->|"HTTP + Socket.IO"| Server["Express + Socket.IO"]
-    Client -->|"WebRTC 语音"| SFU["mediasoup SFU"]
-    Server --> Database["Prisma + SQLite"]
+    Client["Web / Windows 客户端"] -->|"HTTP + WebSocket"| Server["Go"]
+    Client -->|"WebRTC 语音"| SFU["Pion SFU"]
+    Server --> Database["SQLite"]
     Client <-->|"接收确认后建立"| P2P["simple-peer 文件通道"]
     Server --> TURN["coturn / ICE 配置"]
 ```
@@ -89,7 +92,7 @@ flowchart LR
 - 公共聊天和房间信息持久化到 SQLite；私聊保持在线转发。
 - 公共图片会在浏览器压缩后保存，私聊图片不持久化。
 - 背景媒体上传以流式临时文件处理，视频由 FFmpeg 转码。
-- `GET /api/health` 返回数据库、mediasoup、版本和运行状态。
+- `GET /api/health` 返回数据库、Pion、版本和运行状态。
 
 ## 常用命令
 
@@ -106,7 +109,8 @@ npm run desktop:build            # 构建 Windows 安装包与便携版
 
 ```text
 client/    React Web 客户端
-server/    API、Socket.IO、Prisma 与 mediasoup
+server-go/ Go 生产服务
+server/    API、Socket.IO、Prisma 与 mediasoup (legacy)
 desktop/   Electron 主进程与全局按键说话
 script/    本地开发、验证、发布和更新脚本
 prototype/ 与正式前端同步的交互原型

@@ -21,8 +21,8 @@ func testDatabase(t *testing.T) *sql.DB {
 	defer seed.Close()
 	_, err = seed.Exec(`CREATE TABLE User(id TEXT PRIMARY KEY,email TEXT UNIQUE,passwordHash TEXT,displayName TEXT,isAdmin BOOLEAN,createdAt DATETIME,updatedAt DATETIME);
  CREATE TABLE Session(id TEXT PRIMARY KEY,userId TEXT,tokenHash TEXT UNIQUE,expiresAt DATETIME,createdAt DATETIME,lastSeenAt DATETIME);
- CREATE TABLE Room(id TEXT PRIMARY KEY,name TEXT,password TEXT,isPrivate BOOLEAN,isLocked BOOLEAN DEFAULT false,ownerId TEXT,ownerName TEXT,createdAt DATETIME);
- CREATE TABLE Message(id INTEGER PRIMARY KEY,content TEXT,sender TEXT,senderUserId TEXT,senderFunId TEXT,roomId TEXT,createdAt DATETIME,deletedAt DATETIME);
+ CREATE TABLE Room(id TEXT PRIMARY KEY,name TEXT,password TEXT,isPrivate BOOLEAN,isLocked BOOLEAN DEFAULT false,ownerId TEXT,ownerName TEXT,ownerGuestId TEXT,createdAt DATETIME);
+ CREATE TABLE Message(id INTEGER PRIMARY KEY,content TEXT,sender TEXT,senderUserId TEXT,senderFunId TEXT,roomId TEXT,createdAt DATETIME,deletedAt DATETIME,imageData TEXT,imageName TEXT,imageWidth INTEGER,imageHeight INTEGER);
  INSERT INTO User VALUES('admin','admin@example.org','$2b$04$Drt4/2DCNsQEsvF/.rsgZ.0.gQtuaf4I9KeZz3eExwFOMZ9/5fu2u','管理',1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP);`)
 	if err != nil {
 		t.Fatal(err)

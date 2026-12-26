@@ -201,33 +201,35 @@ func localRequest(r *http.Request) bool {
 		scheme = "https"
 	}
 	origin := r.Header.Get("Origin")
+	if publicRTC != nil {
+		return origin == "" || origin == "https://"+r.Host || origin == "http://"+r.Host && net.ParseIP(host).IsLoopback()
+	}
 	return (host == "127.0.0.1" || host == "localhost") && r.Header.Get("Sec-Fetch-Site") != "cross-site" && (origin == "" || origin == scheme+"://"+r.Host)
 }
 
 func accountRoutes(mux *http.ServeMux, db *sql.DB, writable bool) {
 	if writable {
-		h := &hub{db: db, peers: make(map[*peer]bool), attempts: limiter{entries: make(map[string]attempt)}}
+		h := &hub{rtc: publicRTC, db: db, peers: make(map[*peer]bool), attempts: limiter{entries: make(map[string]attempt)}}
 		mux.HandleFunc("GET /ws", h.connect)
+		mux.HandleFunc("GET /socket.io/go", h.connect)
+		mux.HandleFunc("GET /socket.io/", func(w http.ResponseWriter, r *http.Request) {
+			problem(w, 426, "请刷新网页或更新桌面客户端")
+		})
+		h.metrics(mux)
 		mux.HandleFunc("GET /api/client-config", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			respond(w, 200, map[string]any{"connection": map[string]any{"iceServers": []string{}}})
-		})
-		mux.HandleFunc("GET /api/site-appearance", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			var mode, preset string
-			var blur, opacity, panel int
-			err := db.QueryRowContext(r.Context(), "SELECT backgroundMode,backgroundPreset,backgroundBlur,backgroundOpacity,panelOpacity FROM SiteAppearance WHERE id=1").Scan(&mode, &preset, &blur, &opacity, &panel)
-			if errors.Is(err, sql.ErrNoRows) {
-				respond(w, 200, map[string]any{"appearance": nil})
-				return
+			servers := []map[string]any{}
+			if publicRTC != nil {
+				host := os.Getenv("MEDIASOUP_ANNOUNCED_IP")
+				if name, pass, ok := strings.Cut(os.Getenv("TURN_USER"), ":"); ok && name != "" && pass != "" {
+					servers = append(servers, map[string]any{"urls": []string{"turn:" + host + ":3478", "turn:" + host + ":3478?transport=tcp"}, "username": name, "credential": pass})
+				}
 			}
-			if err != nil {
-				slog.Error("read appearance", "error", err)
-				problem(w, 500, "Appearance unavailable.")
-				return
-			}
-			respond(w, 200, map[string]any{"appearance": map[string]any{"backgroundMode": mode, "backgroundPreset": preset, "backgroundBlur": blur, "backgroundOpacity": opacity, "panelOpacity": panel}})
+			respond(w, 200, map[string]any{"connection": map[string]any{"iceServers": servers}})
 		})
+		h.siteRoutes(mux)
+		mux.HandleFunc("PATCH /api/admin/users/{id}", h.adminOnly(h.adminUser))
+		mux.HandleFunc("DELETE /api/admin/users/{id}", h.adminOnly(h.adminUser))
 		writeRoutes(mux, db, h)
 	}
 	handle := func(admin bool) http.HandlerFunc {

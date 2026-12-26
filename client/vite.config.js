@@ -34,7 +34,7 @@ export default defineConfig(() => {
     },
     '/socket.io': {
       target: backendTarget,
-      changeOrigin: true,
+      changeOrigin: !go,
       ws: true,
     },
     '/site-media': {

@@ -5,16 +5,19 @@ export class GoSocket {
     sources = new Set();
     connected = false;
     joins = new Map();
+    pending = new Map();
+    sequence = 0;
     retry = 0;
 
-    constructor(origin) {
-        this.url = new URL('/ws', origin);
+    constructor(origin, guestId) {
+        this.guestId = guestId;
+        this.url = new URL('/socket.io/go', origin);
         this.url.protocol = this.url.protocol === 'https:' ? 'wss:' : 'ws:';
         this.connect();
     }
 
-    createVoiceClient() {
-        return new GoVoiceClient(this);
+    createVoiceClient(servers) {
+        return new GoVoiceClient(this, servers || []);
     }
 
     on(name, fn) {
@@ -38,18 +41,33 @@ export class GoSocket {
             return;
         }
         let joinId;
+        let ack;
         if (event === 'joinRoom') {
             joinId = data.requestId;
             this.joins.set(joinId, callback);
             data = { roomId: data.roomId, password: data.password };
         } else if (callback) {
-            callback({ error: 'Go 实验服务尚不支持此操作' });
-            return;
+            ack = ++this.sequence;
+            const timer = setTimeout(() => this.finish(ack, { error: '操作超时' }), 10000);
+            this.pending.set(ack, { timer, callback });
         }
-        this.ws.send(JSON.stringify({ event, data, joinId }));
+        this.ws.send(JSON.stringify({ event, data, joinId, ack }));
+    }
+
+    finish(id, response) {
+        const entry = this.pending.get(id);
+        if (!entry) return;
+        this.pending.delete(id);
+        clearTimeout(entry.timer);
+        entry.callback(response);
     }
 
     receive({ event, data }) {
+        if (event === 'ack') return this.finish(data.id, data);
+        if (event === 'removedFromRoom' || event === 'roomDeleted') {
+            this.room = null;
+            this.sources.clear();
+        }
         if (event === 'roomsUpdated') data = data.map(room => ({ ...room, roomId: room.id }));
         if (event === 'roomUsers') return this.notify('userJoinedRoom', { users: data });
         if (event === 'roomJoined' || event === 'roomLeft') {
@@ -73,7 +91,7 @@ export class GoSocket {
     connect() {
         if (this.ws) return;
         clearTimeout(this.timer);
-        const ws = new WebSocket(this.url);
+        const ws = new WebSocket(this.url, this.guestId || []);
         this.ws = ws;
         ws.onopen = () => {
             if (this.ws !== ws) return;
@@ -107,6 +125,7 @@ export class GoSocket {
         ws?.close();
         this.sources.clear();
         this.joins.clear();
+        for (const id of this.pending.keys()) this.finish(id, { error: '连接已断开' });
         this.room = null;
         const wasConnected = this.connected;
         this.connected = false;

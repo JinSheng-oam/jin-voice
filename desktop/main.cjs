@@ -1,5 +1,4 @@
 const path = require('path');
-const { pathToFileURL } = require('url');
 const { app, BrowserWindow, ipcMain, session, shell } = require('electron');
 const { GlobalKeyboardListener } = require('node-global-key-listener');
 
@@ -14,7 +13,7 @@ let pushToTalkPressed = false;
 let keyboardListenerReady = false;
 let lastKeyboardError = null;
 
-const productionRendererPath = path.resolve(__dirname, '..', 'client', 'dist', 'index.html');
+const productionRendererUrl = new URL(process.env.JINVOICE_DESKTOP_SERVER_URL || DEFAULT_SERVER_URL);
 const developmentRendererUrl = process.env.JINVOICE_DESKTOP_DEV_URL || 'http://127.0.0.1:5173';
 
 const isSafeExternalUrl = (value) => {
@@ -33,8 +32,7 @@ const isTrustedRendererUrl = (value) => {
             return candidate.origin === new URL(developmentRendererUrl).origin;
         }
 
-        const productionUrl = new URL(pathToFileURL(productionRendererPath).toString());
-        return candidate.protocol === 'file:' && candidate.pathname === productionUrl.pathname;
+        return candidate.protocol === 'https:' && candidate.origin === productionRendererUrl.origin && candidate.pathname === '/';
     } catch {
         return false;
     }
@@ -207,7 +205,8 @@ const createWindow = async () => {
         await mainWindow.loadURL(developmentRendererUrl);
         mainWindow.webContents.openDevTools({ mode: 'detach' });
     } else {
-        await mainWindow.loadFile(productionRendererPath);
+        if (!isTrustedRendererUrl(productionRendererUrl.href)) throw new Error('Invalid desktop origin');
+        await mainWindow.loadURL(productionRendererUrl.href);
     }
 };
 

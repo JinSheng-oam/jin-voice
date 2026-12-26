@@ -118,7 +118,7 @@ export const useSfuRoomAudio = ({
         const servers = iceServersRef.current?.iceServers;
         const msClient = socket.goRoom === selectedRoomId && selectedRoomId
             ? new GoVoiceClient(socket, servers || [])
-            : socket.createVoiceClient?.() ?? new MediasoupClient(socket, servers || null);
+            : socket.createVoiceClient?.(servers) ?? new MediasoupClient(socket, servers || null);
         mediasoupClientRef.current = msClient;
         attachConsumerHandlers(msClient);
         return msClient;

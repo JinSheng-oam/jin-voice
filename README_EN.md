@@ -12,7 +12,7 @@
   [![CI](https://github.com/JinSheng-oam/jin-voice/actions/workflows/ci.yml/badge.svg)](https://github.com/JinSheng-oam/jin-voice/actions/workflows/ci.yml)
   [![License](https://img.shields.io/github/license/JinSheng-oam/jin-voice)](LICENSE)
   [![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)](package.json)
-  [![mediasoup](https://img.shields.io/badge/WebRTC-mediasoup-6b5cff)](https://mediasoup.org/)
+  [![Pion](https://img.shields.io/badge/WebRTC-Pion-6b5cff)](https://github.com/pion/webrtc)
 </div>
 
 > [!IMPORTANT]
@@ -20,7 +20,7 @@
 
 ## Why JinVoice
 
-- **Low-latency group voice** — every room uses a mediasoup SFU, designed for gaming squads and small communities.
+- **Low-latency group voice** — every room uses a Pion SFU, designed for gaming squads and small communities.
 - **Confirm before you transmit** — verify devices and mute state before joining, then see the real send state, input level, and connection quality.
 - **A complete audio toolkit** — browser suppression, RNNoise AI suppression, raw input, voice activation, push-to-talk, monitoring, and per-member volume.
 - **Focused room collaboration** — guest access, accounts, password rooms, invite links, moderation, public/private chat, and image messages.
@@ -70,18 +70,21 @@ Then open [http://localhost:4173](http://localhost:4173).
 ```bash
 cp .env.example .env
 cp server/.env.example server/.env
-docker compose up -d --build
+docker compose build jinvoice-sfu
+# Only for an empty first installation. Skip for existing databases.
+docker compose run --rm --no-deps jinvoice-sfu jinvoice init
+docker compose up -d
 ```
 
-Set the public IP, administrator credentials, and `TURN_USER` before starting. Production HTTP defaults to `5000`, mediasoup uses `40000-40100`, and TURN uses `3478` plus `49160-49200`.
+Set the public IP, administrator credentials, and `TURN_USER` before starting. Production HTTP defaults to `5000`, Pion uses `40100/UDP`, and TURN uses `3478` plus `49160-49200`.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-    Client["Web / Windows clients"] -->|"HTTP + Socket.IO"| Server["Express + Socket.IO"]
-    Client -->|"WebRTC voice"| SFU["mediasoup SFU"]
-    Server --> Database["Prisma + SQLite"]
+    Client["Web / Windows clients"] -->|"HTTP + WebSocket"| Server["Go"]
+    Client -->|"WebRTC voice"| SFU["Pion SFU"]
+    Server --> Database["SQLite"]
     Client <-->|"Created after acceptance"| P2P["simple-peer file channel"]
     Server --> TURN["coturn / ICE config"]
 ```
@@ -89,7 +92,7 @@ flowchart LR
 - Public chat and room data are persisted in SQLite; private chat remains online-only.
 - Public images are compressed in the browser before persistence; private images are not persisted.
 - Background uploads stream through temporary files, with FFmpeg handling video conversion.
-- `GET /api/health` reports database, mediasoup, version, and runtime state.
+- `GET /api/health` reports database, Pion, version, and runtime state.
 
 ## Common commands
 
@@ -106,7 +109,8 @@ npm run desktop:build            # Windows installer and portable build
 
 ```text
 client/    React web client
-server/    API, Socket.IO, Prisma, and mediasoup
+server-go/ Go production service
+server/    API, Socket.IO, Prisma, and mediasoup (legacy)
 desktop/   Electron main process and global push-to-talk
 script/    Development, verification, release, and update tooling
 prototype/ Interaction prototype kept in sync with the production UI

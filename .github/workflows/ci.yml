@@ -167,8 +167,14 @@ jobs:
         if: env.SKIP_DEPLOY != 'true'
         run: |
           docker pull "$IMAGE_TAG"
-          docker run --rm -e MEDIASOUP_ANNOUNCED_IP=127.0.0.1 --entrypoint /usr/local/bin/jinvoice-voice "$IMAGE_TAG" voice-worker | grep -F '"event":"ready"'
-          docker run --rm --entrypoint sh "$IMAGE_TAG" -c 'test "$(readlink -f /app/server/prisma/../data)" = /app/data'
+          docker run --rm --tmpfs /app/data -e MEDIASOUP_ANNOUNCED_IP=127.0.0.1 --entrypoint sh "$IMAGE_TAG" -ec '
+            test "$JINVOICE_GO_DATABASE" = /app/data/dev.db
+            ! command -v node
+            jinvoice init
+            jinvoice &
+            sleep 2
+            jinvoice check
+          '
 
       - name: Configure SSH
         if: env.SKIP_DEPLOY != 'true'
@@ -252,8 +258,13 @@ jobs:
               echo "::warning::GHCR login failed; continuing so update_app.sh can fall back to local Docker build if pulling the published image is unavailable."
             fi
             if ! docker_pull_with_retry "$image_tag"; then
-              echo "::warning::Pre-pulling $image_tag failed; continuing so update_app.sh can run and health check can report the final deployment state."
+              echo "::error::Target image unavailable; keeping current deployment."
+              exit 1
             fi
+            test -s "$deploy_path/data/dev.db" || { echo "::error::Existing database missing"; exit 1; }
+          else
+            echo "::error::Expected existing Docker deployment"
+            exit 1
           fi
 
           mv "$remote_release" "$deploy_path/$release_name"
@@ -267,11 +278,11 @@ jobs:
           else
             printf '\nJINVOICE_IMAGE=%s\n' "$image_tag" >> .env
           fi
-          ./update_app.sh --yes --archive "$release_name"
+          JINVOICE_PREPULLED_IMAGE="$image_tag" ./update_app.sh --yes --archive "$release_name"
 
           healthy="false"
           for attempt in $(seq 1 30); do
-            if curl -fsS --max-time 5 http://127.0.0.1:5000/api/health >/dev/null; then
+            if curl -fsS --max-time 5 http://127.0.0.1:5000/api/health | grep -Fq "\"version\":\"${image_tag##*:}\""; then
               healthy="true"
               break
             fi

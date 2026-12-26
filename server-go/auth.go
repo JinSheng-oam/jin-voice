@@ -21,7 +21,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-const goCookie = "jinvoice_go_session"
+var goCookie = "jinvoice_go_session"
+
 const sessionTTL = 30 * 24 * time.Hour
 const dummyHash = "$2a$12$R9h/cIPz0gi.URNNX3kh2OPST9/PgBkqquzi.Ss7KIUgO2t0jWMUW"
 
@@ -39,7 +40,7 @@ func digest(token string) string {
 }
 
 func setCookie(w http.ResponseWriter, r *http.Request, token string, expires time.Time) {
-	c := &http.Cookie{Name: goCookie, Value: token, Expires: expires, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil}
+	c := &http.Cookie{Name: goCookie, Value: token, Expires: expires, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: publicRTC != nil || r.TLS != nil}
 	if token == "" {
 		c.MaxAge = -1
 	}
@@ -96,7 +97,7 @@ func problem(w http.ResponseWriter, status int, msg string) {
 	respond(w, status, map[string]string{"message": msg})
 }
 
-func writeRoutes(mux *http.ServeMux, db *sql.DB,h *hub) {
+func writeRoutes(mux *http.ServeMux, db *sql.DB, h *hub) {
 	limits := limiter{entries: make(map[string]attempt)}
 	handle := func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -166,12 +167,18 @@ func writeRoutes(mux *http.ServeMux, db *sql.DB,h *hub) {
 				fail(err)
 				return
 			}
+			h.syncUser(*u, false)
 			respond(w, 200, map[string]user{"user": *u})
 			return
 		}
 		ip, _, err := net.SplitHostPort(r.RemoteAddr)
 		if err != nil {
 			ip = r.RemoteAddr
+		}
+		if publicRTC != nil && net.ParseIP(ip).IsLoopback() {
+			if real := net.ParseIP(r.Header.Get("X-Real-IP")); real != nil {
+				ip = real.String()
+			}
 		}
 		keys := []string{r.URL.Path + ":" + ip}
 		if login {
