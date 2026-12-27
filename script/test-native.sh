@@ -29,6 +29,8 @@ docker() {
 export -f docker
 export JINVOICE_TEST_PID=$old JINVOICE_TEST_ROOT=$root
 trap 'journalctl -u jinvoice -u jinvoice-turn -n 40 --no-pager; systemctl stop jinvoice jinvoice-turn' EXIT
+bash script/deploy-native.sh "$root" --prepare "$1" "$digest"
+kill -0 "$old"
 bash script/deploy-native.sh "$root" "$bin" "$1" "$digest"
 wait "$old"
 [[ $(cat "$root/.deploy_mode") == native ]]

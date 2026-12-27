@@ -164,13 +164,21 @@ jobs:
           target="$DEPLOY_USER@$DEPLOY_HOST"
           options=(-i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
           ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" 'grep -E "^(ID|VERSION_ID)=" /etc/os-release; systemctl --version | head -1; for tool in apt-get dnf yum ffmpeg turnserver; do if command -v "$tool" >/dev/null; then echo "$tool present"; fi; done'
+          digest=$(sha256sum dist_native/jinvoice | cut -d' ' -f1)
+          deploy() {
+            ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" \
+              "if [ \"\$(id -u)\" = 0 ]; then exec bash -s -- '$DEPLOY_PATH' '$1' '$GITHUB_SHA' '$digest'; else exec sudo -n bash -s -- '$DEPLOY_PATH' '$1' '$GITHUB_SHA' '$digest'; fi" < script/deploy-native.sh
+          }
+          deploy --prepare
           remote=$(ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" 'mktemp -d /tmp/jinvoice.XXXXXXXX')
           [[ "$remote" =~ ^/tmp/jinvoice\.[A-Za-z0-9]{8}$ ]]
           trap 'ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" "rm -f $remote/jinvoice; rmdir $remote"' EXIT
-          scp "${options[@]}" -P "$DEPLOY_PORT" dist_native/jinvoice "$target:$remote/jinvoice"
-          digest=$(sha256sum dist_native/jinvoice | cut -d' ' -f1)
-          ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" \
-            "if [ \"\$(id -u)\" = 0 ]; then exec bash -s -- '$DEPLOY_PATH' '$remote/jinvoice' '$GITHUB_SHA' '$digest'; else exec sudo -n bash -s -- '$DEPLOY_PATH' '$remote/jinvoice' '$GITHUB_SHA' '$digest'; fi" < script/deploy-native.sh
+          for attempt in 1 2; do
+            echo "Uploading binary (attempt $attempt)"
+            if timeout 160 ssh -C "${options[@]}" -p "$DEPLOY_PORT" "$target" "cat > '$remote/jinvoice'" < dist_native/jinvoice; then break; fi
+            if (( attempt == 2 )); then exit 1; fi
+          done
+          deploy "$remote/jinvoice"
 
       - name: Remove SSH key
         if: always()

@@ -15,8 +15,10 @@ case "$root/" in /tmp/*|/var/tmp/*) die "PrivateTmp hides this directory";; esac
 [[ -d /run/systemd/system ]] || die "systemd must be running"
 systemd_version=$(systemctl --version | awk 'NR == 1 {print $2}')
 [[ $systemd_version =~ ^[0-9]+$ && $systemd_version -ge 250 ]] || die "systemd 250+ required"
-[[ -f "$candidate" && ! -L "$candidate" ]] || die "missing binary"
-printf '%s  %s\n' "$digest" "$candidate" | sha256sum -c -
+if [[ $candidate != --prepare ]]; then
+    [[ -f "$candidate" && ! -L "$candidate" ]] || die "missing binary"
+    printf '%s  %s\n' "$digest" "$candidate" | sha256sum -c -
+fi
 [[ -s data/dev.db && ! -L data/dev.db && ! -L data && -s .env && -f .deploy_mode ]] || die "missing persistent data or configuration"
 mode=$(cat .deploy_mode)
 unit=/etc/systemd/system/jinvoice.service
@@ -60,7 +62,8 @@ install_runtime() (
         command -v dnf >/dev/null || die "install ${packages[*]} before migration"
         missing=()
         for pkg in "${packages[@]}"; do
-            if ! dnf -q list --available "$pkg" >/dev/null; then missing+=("$pkg"); fi
+            echo "Checking provider for $pkg"
+            if ! timeout 75 dnf -q --setopt=timeout=10 --setopt=retries=2 list --available "$pkg" >/dev/null; then missing+=("$pkg"); fi
         done
         if (( ${#missing[@]} )); then die "not in enabled repositories: ${missing[*]}"; fi
         dnf -y --setopt=install_weak_deps=False install "${packages[@]}"
@@ -87,6 +90,7 @@ install_runtime() (
 )
 install_runtime </dev/null
 command -v ffmpeg >/dev/null && command -v turnserver >/dev/null || die "missing runtime tools"
+if [[ $candidate == --prepare ]]; then echo "Runtime ready"; exit 0; fi
 backup=$(mktemp -d "$root/backup-$rev.XXXXXXXX")
 echo "Deploying $rev; previous mode $mode; backup $backup"
 install -m 755 "$candidate" "$backup/new"
