@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 )
 
 var version = "dev"
+var assets fs.FS = os.DirFS(".")
 
 type config struct {
 	database string
@@ -90,7 +92,11 @@ func routes(start time.Time, db *sql.DB, writable bool) http.Handler {
 	})
 	if publicRTC != nil {
 		mux.HandleFunc("GET /api/voice-engine", func(w http.ResponseWriter, r *http.Request) { respond(w, 200, map[string]any{"goReady": true}) })
-		mux.Handle("GET /", http.FileServer(http.Dir("public")))
+		public, err := fs.Sub(assets, "public")
+		if err != nil {
+			panic(err)
+		}
+		mux.Handle("GET /", http.FileServerFS(public))
 	}
 	return mux
 }
@@ -132,7 +138,7 @@ func run() error {
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "init":
-			return initialize(cfg.database, "migrations")
+			return initialize(cfg.database, assets, "migrations")
 		case "check":
 			return checkHTTP(cfg.addr)
 		default:
@@ -159,7 +165,7 @@ func run() error {
 		if !writable {
 			return errors.New("production requires an existing writable database")
 		}
-		if _, err := os.Stat("public/index.html"); err != nil {
+		if _, err := fs.Stat(assets, "public/index.html"); err != nil {
 			return err
 		}
 		for _, query := range []string{"SELECT ownerId,ownerGuestId,isLocked FROM Room LIMIT 0", "SELECT deletedAt,imageData FROM Message LIMIT 0", "SELECT backgroundMediaLibrary FROM SiteAppearance LIMIT 0"} {
@@ -177,7 +183,9 @@ func run() error {
 		}
 		defer closeRTC()
 		goCookie = "jinvoice_session"
-		version = os.Getenv("JINVOICE_VERSION")
+		if version == "dev" && os.Getenv("JINVOICE_VERSION") != "" {
+			version = os.Getenv("JINVOICE_VERSION")
+		}
 	}
 	listener, err := net.Listen("tcp4", cfg.addr)
 	if err != nil {

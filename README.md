@@ -65,7 +65,13 @@ npm run dev:stable
 
 然后打开 [http://localhost:4173](http://localhost:4173)。
 
-### Docker
+### 单文件部署
+
+安装 Go 1.26+ 并完成工作区依赖安装后，运行 `npm run build:native`。产物在 `dist_native/`，包含前端、Go 服务和初始化 SQL。Linux 服务器无需安装 Node.js 或 Go；视频转码需要 FFmpeg，中继需要 coturn。
+
+首次空库安装先建立数据目录，设置 `JINVOICE_GO_DATABASE`、`JINVOICE_GO_PORT=5000`、`JINVOICE_RUNTIME=production`、`MEDIASOUP_ANNOUNCED_IP` 和 `TURN_USER`，再使用管理员环境变量运行 `./jinvoice init`。已有数据库不要初始化。运行 `./jinvoice` 启动，另一个终端运行 `./jinvoice check` 验证。HTTP 监听本机，需 HTTPS 反向代理。
+
+### Docker（可选）
 
 ```bash
 cp .env.example .env
@@ -102,7 +108,7 @@ npm --prefix client run lint     # 前端静态检查
 npm --prefix client run build    # 前端生产构建
 npm run verify                   # 提交前完整验证
 npm run release                  # 构建并扫描发布包
-npm run desktop:build            # 构建 Windows 安装包与便携版
+npm run desktop:build            # Windows 便携版，需 WebView2
 ```
 
 ## 项目结构
@@ -111,7 +117,7 @@ npm run desktop:build            # 构建 Windows 安装包与便携版
 client/    React Web 客户端
 server-go/ Go 生产服务
 server/    API、Socket.IO、Prisma 与 mediasoup (legacy)
-desktop/   Electron 主进程与全局按键说话
+desktop/   Wails + WebView2 与全局按键说话，保留旧 Electron 入口
 script/    本地开发、验证、发布和更新脚本
 prototype/ 与正式前端同步的交互原型
 ```

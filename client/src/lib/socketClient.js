@@ -1,5 +1,8 @@
-import { io } from 'socket.io-client';
 import { GoSocket } from './goSocket';
+
+const io = import.meta.env.VITE_GO_BACKEND === '1'
+    ? null
+    : (await import('socket.io-client')).io;
 
 const SOCKET_KEY = '__JINVOICE_SOCKET__';
 const SOCKET_URL_KEY = '__JINVOICE_SOCKET_URL__';
@@ -35,6 +38,7 @@ const createSocketOptions = () => ({
 
 export const getSharedSocket = (serverUrl) => {
     if (typeof window === 'undefined') {
+        if (!io) throw new Error('Go WebSocket requires a browser window');
         return io(serverUrl, createSocketOptions());
     }
 
@@ -49,7 +53,7 @@ export const getSharedSocket = (serverUrl) => {
         existingSocket.disconnect();
     }
 
-    const socket = import.meta.env.VITE_GO_BACKEND === '1'
+    const socket = !io
         ? new GoSocket(serverUrl, getPersistentGuestId())
         : io(serverUrl, createSocketOptions());
     if (!socket.createVoiceClient) {

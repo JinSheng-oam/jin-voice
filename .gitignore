@@ -30,6 +30,9 @@ server/data/
 /server-go/server-go
 /server-go/server-go.exe
 /server-go/data/
+/dist_native/
+/.native.env
+/.native-turn.conf
 /PRODUCT.md
 /CLAUDE.md
 /AGENTS.md

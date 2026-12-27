@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -15,13 +16,13 @@ func TestMigratedRuntime(t *testing.T) {
 	defer func() { publicRTC = nil }()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "dev.db")
-	migrations := "../server/prisma/migrations"
+	source := os.DirFS("../server/prisma")
 	t.Setenv("ADMIN_EMAIL", "owner@example.org")
 	t.Setenv("ADMIN_PASSWORD", "example-password")
-	if err := initialize(path, migrations); err != nil {
+	if err := initialize(path, source, "migrations"); err != nil {
 		t.Fatal(err)
 	}
-	if err := initialize(path, migrations); err == nil {
+	if err := initialize(path, source, "migrations"); err == nil {
 		t.Fatal("overwrote existing database")
 	}
 	db, err := openDatabase(context.Background(), path, true)

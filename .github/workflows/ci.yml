@@ -51,9 +51,46 @@ jobs:
         run: pnpm --prefix server exec prisma validate --schema prisma/schema.prisma
       - run: pnpm run verify
 
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: server-go/go.sum
+      - run: npm run build:native
+      - name: Verify standalone service and rollback
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg coturn
+          sudo systemctl disable --now coturn
+          sudo bash script/test-native.sh "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jinvoice-linux-amd64
+          path: dist_native/jinvoice
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: desktop/go.sum
+      - run: go -C desktop mod verify
+      - run: go -C desktop vet ./...
+      - run: go -C desktop test ./...
+      - run: node --test desktop/bridge.test.cjs
+      - run: npm run desktop:build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jinvoice-windows-amd64
+          path: dist_native/JinVoiceDesktop.exe
+          if-no-files-found: error
+
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, go]
+    needs: [test, go, windows]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: production
@@ -62,7 +99,6 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
-      packages: write
     env:
       DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
       DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
@@ -70,23 +106,13 @@ jobs:
       DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
       DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
       DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-      VITE_SERVER_URL: ${{ secrets.VITE_SERVER_URL }}
-      GHCR_USERNAME: ${{ github.actor }}
-      GHCR_TOKEN: ${{ github.token }}
 
     steps:
       - uses: actions/checkout@v7
-
-      - uses: pnpm/action-setup@v4
+      - uses: actions/download-artifact@v4
         with:
-          version: 11.24.0
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
-
+          name: jinvoice-linux-amd64
+          path: dist_native
       - name: Skip superseded deployment
         shell: bash
         run: |
@@ -121,61 +147,6 @@ jobs:
             exit 1
           }
 
-      - name: Install release dependencies
-        if: env.SKIP_DEPLOY != 'true'
-        run: pnpm install --frozen-lockfile
-
-      - name: Build and scan release archive
-        if: env.SKIP_DEPLOY != 'true'
-        run: pnpm run release
-
-      - name: Prepare container image name
-        if: env.SKIP_DEPLOY != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          IMAGE_REPOSITORY="ghcr.io/${GITHUB_REPOSITORY,,}"
-          echo "IMAGE_TAG=${IMAGE_REPOSITORY}:${GITHUB_SHA}" >> "$GITHUB_ENV"
-          echo "IMAGE_LATEST=${IMAGE_REPOSITORY}:latest" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-buildx-action@v4
-        if: env.SKIP_DEPLOY != 'true'
-
-      - uses: docker/login-action@v4
-        if: env.SKIP_DEPLOY != 'true'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and publish container image
-        if: env.SKIP_DEPLOY != 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: true
-          tags: |
-            ${{ env.IMAGE_TAG }}
-            ${{ env.IMAGE_LATEST }}
-          build-args: |
-            JINVOICE_VERSION=${{ github.sha }}
-            VITE_SERVER_URL=${{ secrets.VITE_SERVER_URL }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Verify container database path
-        if: env.SKIP_DEPLOY != 'true'
-        run: |
-          docker pull "$IMAGE_TAG"
-          docker run --rm --tmpfs /app/data -e MEDIASOUP_ANNOUNCED_IP=127.0.0.1 --entrypoint sh "$IMAGE_TAG" -ec '
-            test "$JINVOICE_GO_DATABASE" = /app/data/dev.db
-            ! command -v node
-            jinvoice init
-            jinvoice &
-            sleep 2
-            jinvoice check
-          '
-
       - name: Configure SSH
         if: env.SKIP_DEPLOY != 'true'
         shell: bash
@@ -193,145 +164,15 @@ jobs:
         run: |
           set -euo pipefail
           DEPLOY_PORT="${DEPLOY_PORT:-22}"
-          RELEASE_NAME="jinvoice-${GITHUB_SHA}.zip"
-          REMOTE_RELEASE="/tmp/${RELEASE_NAME}"
-          REMOTE_UPDATER="/tmp/jinvoice-update-${GITHUB_SHA}.sh"
-          SSH_TARGET="${DEPLOY_USER}@${DEPLOY_HOST}"
-          SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
-          SSH_ARGS=(-i "$HOME/.ssh/id_ed25519" -p "$DEPLOY_PORT" "${SSH_OPTS[@]}")
-
-          scp -i "$HOME/.ssh/id_ed25519" -P "$DEPLOY_PORT" \
-            "${SSH_OPTS[@]}" \
-            jinvoice_release.zip "${SSH_TARGET}:${REMOTE_RELEASE}"
-          scp -i "$HOME/.ssh/id_ed25519" -P "$DEPLOY_PORT" \
-            "${SSH_OPTS[@]}" \
-            script/update_app.sh "${SSH_TARGET}:${REMOTE_UPDATER}"
-
-          ssh "${SSH_ARGS[@]}" "$SSH_TARGET" \
-            "bash -s -- '$DEPLOY_PATH' '$REMOTE_RELEASE' '$REMOTE_UPDATER' '$RELEASE_NAME' '$IMAGE_TAG' '$GHCR_USERNAME' '$GHCR_TOKEN'" <<'REMOTE'
-          set -euo pipefail
-          deploy_path="$1"
-          remote_release="$2"
-          remote_updater="$3"
-          release_name="$4"
-          image_tag="$5"
-          ghcr_username="$6"
-          ghcr_token="$7"
-
-          docker_login_ghcr() {
-            if ! command -v docker >/dev/null 2>&1; then
-              return 0
-            fi
-            if [ -z "$ghcr_username" ] || [ -z "$ghcr_token" ]; then
-              echo "::warning::GHCR credentials are missing; Docker image pulls may fail if the package is private."
-              return 0
-            fi
-            local attempt
-            for attempt in 1 2 3; do
-              if printf '%s' "$ghcr_token" | docker login ghcr.io -u "$ghcr_username" --password-stdin >/dev/null; then
-                return 0
-              fi
-              echo "GHCR login failed, retrying (${attempt}/3)..."
-              sleep $((attempt * 5))
-            done
-            return 1
-          }
-
-          docker_pull_with_retry() {
-            local image="$1"
-            local attempt
-            for attempt in 1 2 3; do
-              if docker pull "$image"; then
-                return 0
-              fi
-              echo "Docker image pull failed, retrying (${attempt}/3)..."
-              sleep $((attempt * 5))
-            done
-            return 1
-          }
-
-          mkdir -p "$deploy_path"
-          if [ -f "$deploy_path/.deploy_mode" ] \
-            && [ "$(cat "$deploy_path/.deploy_mode")" = "docker" ] \
-            && command -v docker >/dev/null 2>&1; then
-            if ! docker_login_ghcr; then
-              echo "::warning::GHCR login failed; continuing so update_app.sh can fall back to local Docker build if pulling the published image is unavailable."
-            fi
-            if ! docker_pull_with_retry "$image_tag"; then
-              echo "::error::Target image unavailable; keeping current deployment."
-              exit 1
-            fi
-            test -s "$deploy_path/data/dev.db" || { echo "::error::Existing database missing"; exit 1; }
-          else
-            echo "::error::Expected existing Docker deployment"
-            exit 1
-          fi
-
-          mv "$remote_release" "$deploy_path/$release_name"
-          install -m 755 "$remote_updater" "$deploy_path/update_app.sh"
-          rm -f "$remote_updater"
-
-          cd "$deploy_path"
-          touch .env
-          if grep -q '^JINVOICE_IMAGE=' .env; then
-            sed -i "s#^JINVOICE_IMAGE=.*#JINVOICE_IMAGE=${image_tag}#" .env
-          else
-            printf '\nJINVOICE_IMAGE=%s\n' "$image_tag" >> .env
-          fi
-          JINVOICE_PREPULLED_IMAGE="$image_tag" ./update_app.sh --yes --archive "$release_name"
-
-          healthy="false"
-          for attempt in $(seq 1 30); do
-            if curl -fsS --max-time 5 http://127.0.0.1:5000/api/health | grep -Fq "\"version\":\"${image_tag##*:}\""; then
-              healthy="true"
-              break
-            fi
-            sleep 2
-          done
-
-          if [ "$healthy" != "true" ]; then
-            echo "JinVoice did not pass the post-deployment health check."
-            if [ -f .deploy_mode ] && [ "$(cat .deploy_mode)" = "docker" ]; then
-              docker compose logs --tail=100 jinvoice-sfu || true
-            elif [ -f logs/server.log ]; then
-              tail -n 100 logs/server.log || true
-            fi
-            exit 1
-          fi
-
-          if [ -f .deploy_mode ] \
-            && [ "$(cat .deploy_mode)" = "docker" ] \
-            && command -v docker >/dev/null 2>&1; then
-            image_repository="${image_tag%:*}"
-            current_image_id="$(docker image inspect --format '{{.Id}}' "$image_tag")"
-
-            while IFS= read -r old_image; do
-              [ -n "$old_image" ] || continue
-              [ "$old_image" = "$image_tag" ] && continue
-              echo "Removing old JinVoice image: $old_image"
-              docker image rm "$old_image"
-            done < <(
-              docker image ls "$image_repository" \
-                --format '{{.Repository}}:{{.Tag}}' \
-                | grep -v ':<none>$' \
-                | sort -u
-            )
-
-            for old_image in jinvoice-sfu:rollback jinvoice-sfu:local; do
-              old_image_id="$(docker image inspect --format '{{.Id}}' "$old_image" 2>/dev/null || true)"
-              if [ -n "$old_image_id" ]; then
-                echo "Removing obsolete JinVoice image tag: $old_image"
-                docker image rm "$old_image"
-              fi
-            done
-
-            running_image_id="$(docker inspect --format '{{.Image}}' jinvoice-sfu)"
-            if [ "$running_image_id" != "$current_image_id" ]; then
-              echo "Running container image changed during cleanup; refusing to report success."
-              exit 1
-            fi
-          fi
-          REMOTE
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+          options=(-i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          remote=$(ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" 'mktemp -d /tmp/jinvoice.XXXXXXXX')
+          [[ "$remote" =~ ^/tmp/jinvoice\.[A-Za-z0-9]{8}$ ]]
+          trap 'ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" "rm -f $remote/jinvoice; rmdir $remote"' EXIT
+          scp "${options[@]}" -P "$DEPLOY_PORT" dist_native/jinvoice "$target:$remote/jinvoice"
+          digest=$(sha256sum dist_native/jinvoice | cut -d' ' -f1)
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" \
+            "if [ \"\$(id -u)\" = 0 ]; then exec bash -s -- '$DEPLOY_PATH' '$remote/jinvoice' '$GITHUB_SHA' '$digest'; else exec sudo -n bash -s -- '$DEPLOY_PATH' '$remote/jinvoice' '$GITHUB_SHA' '$digest'; fi" < script/deploy-native.sh
 
       - name: Remove SSH key
         if: always()

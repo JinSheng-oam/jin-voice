@@ -32,18 +32,24 @@ const AppBackgroundMedia = ({ appearance }) => {
     if (!video || !isVideo) return undefined;
     const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
     const syncPlayback = () => {
-      if (motionQuery.matches) video.pause();
-      else void video.play().catch(() => undefined);
+      if (motionQuery.matches || document.hidden) video.pause();
+      else void video.play().catch(error => {
+        if (error.name !== 'AbortError') console.error('背景视频播放失败', error);
+      });
     };
     syncPlayback();
     motionQuery.addEventListener('change', syncPlayback);
-    return () => motionQuery.removeEventListener('change', syncPlayback);
+    document.addEventListener('visibilitychange', syncPlayback);
+    return () => {
+      motionQuery.removeEventListener('change', syncPlayback);
+      document.removeEventListener('visibilitychange', syncPlayback);
+    };
   }, [isVideo, mediaUrl]);
 
   return (
     <div className="app-background-media" aria-hidden="true">
       {isVideo && mediaUrl ? (
-        <video ref={videoRef} key={mediaUrl} src={mediaUrl} autoPlay loop muted playsInline preload="auto" />
+        <video ref={videoRef} key={mediaUrl} src={mediaUrl} loop muted playsInline preload="metadata" />
       ) : null}
     </div>
   );

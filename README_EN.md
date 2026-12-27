@@ -65,7 +65,13 @@ npm run dev:stable
 
 Then open [http://localhost:4173](http://localhost:4173).
 
-### Docker
+### Single binary
+
+With Go 1.26+ and workspace dependencies installed, run `npm run build:native`. The executable in `dist_native/` embeds the web UI and bootstrap SQL. No Node.js or Go runtime is needed on the host. Install FFmpeg for video transcoding and coturn for relay.
+
+Create the data directory and configure `JINVOICE_GO_DATABASE`, `JINVOICE_GO_PORT=5000`, `JINVOICE_RUNTIME=production`, `MEDIASOUP_ANNOUNCED_IP` and `TURN_USER`. Only run `./jinvoice init` with admin credentials on a new installation. Start `./jinvoice` behind an HTTPS reverse proxy and verify with `./jinvoice check` in another shell.
+
+### Docker (optional)
 
 ```bash
 cp .env.example .env
@@ -102,7 +108,7 @@ npm --prefix client run lint     # Frontend lint
 npm --prefix client run build    # Production frontend build
 npm run verify                   # Full pre-commit verification
 npm run release                  # Build and scan a release archive
-npm run desktop:build            # Windows installer and portable build
+npm run desktop:build            # Windows portable executable, requires WebView2
 ```
 
 ## Repository layout
@@ -111,7 +117,7 @@ npm run desktop:build            # Windows installer and portable build
 client/    React web client
 server-go/ Go production service
 server/    API, Socket.IO, Prisma, and mediasoup (legacy)
-desktop/   Electron main process and global push-to-talk
+desktop/   Wails + WebView2 and global push-to-talk, legacy Electron entry point
 script/    Development, verification, release, and update tooling
 prototype/ Interaction prototype kept in sync with the production UI
 ```

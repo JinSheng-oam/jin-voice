@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"golang.org/x/crypto/bcrypt"
+	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,8 +16,8 @@ import (
 )
 
 // Only explicit init may create a database. Never replay bootstrap SQL on an existing volume.
-func initialize(path, dir string) error {
-	files, err := filepath.Glob(filepath.Join(dir, "*", "migration.sql"))
+func initialize(path string, source fs.FS, dir string) error {
+	files, err := fs.Glob(source, dir+"/*/migration.sql")
 	if err != nil || len(files) == 0 {
 		return errors.New("missing schema migrations")
 	}
@@ -42,7 +42,7 @@ func initialize(path, dir string) error {
 	}
 	defer tx.Rollback()
 	for _, file := range files {
-		b, err := os.ReadFile(file)
+		b, err := fs.ReadFile(source, file)
 		if err != nil {
 			return err
 		}

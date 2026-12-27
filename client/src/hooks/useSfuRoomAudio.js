@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import MediasoupClient from '../mediasoup/MediasoupClient';
 import { GoVoiceClient } from '../lib/goVoiceClient';
 import { cleanupRemoteAudioEntry, playRemoteStream } from '../lib/remoteAudio';
 import { canJoinSfuRoom, getSfuProduceReadiness } from '../lib/sfuAudioState';
 import { recordClientMetric } from '../lib/telemetry';
+
+const MediasoupClient = import.meta.env.VITE_GO_BACKEND === '1'
+    ? null
+    : (await import('../mediasoup/MediasoupClient')).default;
 
 const EMPTY_AUDIO_QUALITY = Object.freeze({
     level: 'idle', jitterMs: 0, jitterBufferMs: 0, concealmentRate: 0,
@@ -116,7 +119,7 @@ export const useSfuRoomAudio = ({
 
     const createManagedClient = useCallback(() => {
         const servers = iceServersRef.current?.iceServers;
-        const msClient = socket.goRoom === selectedRoomId && selectedRoomId
+        const msClient = !MediasoupClient || (socket.goRoom === selectedRoomId && selectedRoomId)
             ? new GoVoiceClient(socket, servers || [])
             : socket.createVoiceClient?.(servers) ?? new MediasoupClient(socket, servers || null);
         mediasoupClientRef.current = msClient;

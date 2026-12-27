@@ -48,12 +48,14 @@ export const usePushToTalkControls = ({
             event.preventDefault();
             syncPushToTalk(false);
         };
-        const onBlur = () => syncPushToTalk(false);
+        const onBlur = () => {
+            if (!isDesktopPushToTalk) syncPushToTalk(false);
+        };
         const onVisibilityChange = () => {
-            if (document.hidden) syncPushToTalk(false);
+            if (document.hidden) onBlur();
         };
         const onFullscreenChange = () => {
-            if (document.fullscreenElement && navigator.keyboard?.lock && pushToTalkKeyRef.current) {
+            if (!isDesktopPushToTalk && document.fullscreenElement && navigator.keyboard?.lock && pushToTalkKeyRef.current) {
                 navigator.keyboard.lock([pushToTalkKeyRef.current]).catch(() => {
                     /* Keyboard Lock is optional and browser-dependent. */
                 });
