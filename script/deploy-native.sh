@@ -21,7 +21,7 @@ printf '%s  %s\n' "$digest" "$candidate" | sha256sum -c -
 mode=$(cat .deploy_mode)
 unit=/etc/systemd/system/jinvoice.service
 relay=/etc/systemd/system/jinvoice-turn.service
-for cmd in systemctl curl ffmpeg turnserver tar ss; do
+for cmd in systemctl curl tar ss; do
     command -v "$cmd" >/dev/null || die "install $cmd first"
 done
 health() { curl -fsS --max-time 4 http://127.0.0.1:5000/api/health; }
@@ -49,6 +49,31 @@ esac
 ip=$(sed -n 's/^MEDIASOUP_ANNOUNCED_IP=//p' .env)
 turn=$(sed -n 's/^TURN_USER=//p' .env)
 [[ $ip =~ ^[0-9]+(\.[0-9]+){3}$ && $turn =~ ^[a-zA-Z0-9_.-]+:[a-zA-Z0-9_+=/@.-]+$ ]] || die "invalid IP or TURN configuration"
+# Bootstrap only the missing runtime packages while both old services are online.
+install_runtime() (
+    packages=()
+    command -v ffmpeg >/dev/null || packages+=(ffmpeg)
+    command -v turnserver >/dev/null || packages+=(coturn)
+    if (( ${#packages[@]} == 0 )); then exit 0; fi
+    [[ $mode == docker ]] && command -v apt-get >/dev/null || die "install ${packages[*]} before migration"
+    export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
+    echo "Preparing runtime: ${packages[*]}"
+    apt-get -o Acquire::Retries=2 update -qq
+    if [[ " ${packages[*]} " == *" coturn "* ]]; then
+        [[ $(systemctl show -p LoadState --value coturn.service) == not-found ]] || die "existing coturn unit"
+        systemctl mask --runtime coturn.service
+        trap 'systemctl unmask --runtime coturn.service' EXIT
+    fi
+    apt-get install -y -qq --no-remove --no-upgrade --no-install-recommends "${packages[@]}"
+    if [[ " ${packages[*]} " == *" coturn "* ]]; then
+        systemctl unmask --runtime coturn.service
+        trap - EXIT
+        systemctl disable coturn.service
+        if systemctl is-active --quiet coturn.service; then die "unexpected coturn startup"; fi
+    fi
+)
+install_runtime </dev/null
+command -v ffmpeg >/dev/null && command -v turnserver >/dev/null || die "missing runtime tools"
 backup=$(mktemp -d "$root/backup-$rev.XXXXXXXX")
 echo "Deploying $rev; previous mode $mode; backup $backup"
 install -m 755 "$candidate" "$backup/new"
