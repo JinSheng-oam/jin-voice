@@ -50,6 +50,7 @@ export class GoVoiceClient {
         if (!link) return;
         this.links.delete(source);
         clearTimeout(link.timer);
+        clearTimeout(link.gatherTimer);
         link.pc.close();
         if (source === this.me) this.producer = null;
         else this.onConsumerClosed?.(source, link.id);
@@ -79,15 +80,36 @@ export class GoVoiceClient {
                 };
             }
             await pc.setLocalDescription(await pc.createOffer());
-            const send = () => {
-                if (this.links.get(source) !== link || pc.iceGatheringState !== 'complete') return;
+            let sent = false;
+            let hasCandidate = false;
+            const send = (force = false) => {
+                if (sent || this.links.get(source) !== link) return;
+                if (!force && pc.iceGatheringState !== 'complete') return;
+                const sdp = pc.localDescription?.sdp;
+                if (!sdp) return;
+                sent = true;
+                clearTimeout(link.gatherTimer);
                 pc.onicegatheringstatechange = null;
+                pc.onicecandidate = null;
                 this.socket.emit('voiceOffer', {
-                    sourceId: source, requestId: link.id, roomId: this.room, sdp: pc.localDescription.sdp
+                    sourceId: source, requestId: link.id, roomId: this.room, sdp
                 });
             };
-            pc.onicegatheringstatechange = send;
-            send();
+            const scheduleSend = (delay) => {
+                clearTimeout(link.gatherTimer);
+                link.gatherTimer = setTimeout(() => send(true), delay);
+            };
+            pc.onicegatheringstatechange = () => send(false);
+            pc.onicecandidate = (event) => {
+                if (!event.candidate) {
+                    send(true);
+                } else if (!hasCandidate) {
+                    hasCandidate = true;
+                    scheduleSend(600);
+                }
+            };
+            scheduleSend(1500);
+            send(false);
         } catch (error) {
             this.fail(source, link, error);
         }
