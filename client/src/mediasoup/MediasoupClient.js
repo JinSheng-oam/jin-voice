@@ -3,12 +3,14 @@
 
 import { Device } from 'mediasoup-client';
 import { createIceServers } from '../lib/connectionConfig';
+import { createAudioAdaptationState } from '../lib/audioNetwork';
 import {
-    calculateLossRate,
-    classifyInboundAudioQuality,
-    createAudioAdaptationState,
-    updateAudioAdaptation
-} from '../lib/audioNetwork';
+    adaptProducerBitrate,
+    collectConsumersAudioQuality,
+    createInitialAudioNetworkState,
+    createInitialAudioQualityState
+} from './mediasoupStats';
+import { createRecvTransport, createSendTransport } from './mediasoupTransports';
 
 // ICE Servers 配置 (STUN + TURN)
 // 用于 NAT 穿透，确保跨网络环境可连接
@@ -37,28 +39,10 @@ class MediasoupClient {
         this._isJoined = false;
         this._producePromise = null;
         this._sfuSessionId = null;
-        this._audioNetworkState = {
-            profile: 'good',
-            maxBitrate: 96000,
-            roundTripTime: 0,
-            lossRate: 0,
-            packetsSent: 0,
-            packetsLost: 0,
-            lastUpdatedAt: 0,
-            lastError: null
-        };
+        this._audioNetworkState = createInitialAudioNetworkState();
         this._audioAdaptationState = createAudioAdaptationState();
         this._consumerQualityPrevious = new Map();
-        this._audioQualityState = {
-            level: 'idle',
-            jitterMs: 0,
-            jitterBufferMs: 0,
-            concealmentRate: 0,
-            packetsDiscarded: 0,
-            peerCount: 0,
-            lastUpdatedAt: 0,
-            lastError: null
-        };
+        this._audioQualityState = createInitialAudioQualityState();
     }
 
     // 初始化 Device 并加载 Router 能力
@@ -220,138 +204,22 @@ class MediasoupClient {
     }
 
     async adaptAudioBitrate() {
-        const producer = this.producer;
-        if (!producer || producer.closed || !producer.rtpSender) return;
-
-        try {
-            const stats = await producer.getStats();
-            let outbound = null;
-            let remoteInbound = null;
-            stats.forEach((report) => {
-                if (report.type === 'outbound-rtp' && !report.isRemote && (report.kind === 'audio' || report.mediaType === 'audio')) {
-                    outbound = report;
-                } else if (report.type === 'remote-inbound-rtp' && (report.kind === 'audio' || report.mediaType === 'audio')) {
-                    remoteInbound = report;
-                }
-            });
-
-            if (!outbound) return;
-            const packetsSent = Number(outbound.packetsSent) || 0;
-            const packetsLost = Number(remoteInbound?.packetsLost) || 0;
-            const lossRate = Number.isFinite(remoteInbound?.fractionLost)
-                ? Math.max(0, Number(remoteInbound.fractionLost))
-                : calculateLossRate({
-                    packetsSent,
-                    packetsLost,
-                    previousPacketsSent: this._audioNetworkState.packetsSent,
-                    previousPacketsLost: this._audioNetworkState.packetsLost
-                });
-            const roundTripTime = Math.max(0, Number(remoteInbound?.roundTripTime) || 0);
-            this._audioAdaptationState = updateAudioAdaptation(this._audioAdaptationState, {
-                roundTripTime,
-                lossRate,
-                now: Date.now()
-            });
-            const profile = this._audioAdaptationState.profile;
-
-            if (profile.maxBitrate !== this._audioNetworkState.maxBitrate) {
-                const parameters = producer.rtpSender.getParameters();
-                if (parameters.encodings?.length) {
-                    parameters.encodings[0].maxBitrate = profile.maxBitrate;
-                    await producer.rtpSender.setParameters(parameters);
-                }
-            }
-
-            this._audioNetworkState = {
-                profile: profile.name,
-                maxBitrate: profile.maxBitrate,
-                roundTripTime,
-                lossRate,
-                smoothedRoundTripTime: this._audioAdaptationState.smoothedRoundTripTime,
-                smoothedLossRate: this._audioAdaptationState.smoothedLossRate,
-                packetsSent,
-                packetsLost,
-                lastUpdatedAt: Date.now(),
-                lastError: null
-            };
-        } catch (error) {
-            this._audioNetworkState = {
-                ...this._audioNetworkState,
-                lastUpdatedAt: Date.now(),
-                lastError: error?.message || String(error)
-            };
-        }
+        const result = await adaptProducerBitrate({
+            producer: this.producer,
+            audioNetworkState: this._audioNetworkState,
+            audioAdaptationState: this._audioAdaptationState
+        });
+        this._audioNetworkState = result.audioNetworkState;
+        this._audioAdaptationState = result.audioAdaptationState;
     }
 
     async collectInboundAudioQuality() {
-        if (!this.consumers.size) {
-            this._audioQualityState = {
-                level: 'idle', jitterMs: 0, jitterBufferMs: 0, concealmentRate: 0,
-                packetsDiscarded: 0, peerCount: 0, lastUpdatedAt: Date.now(), lastError: null
-            };
-            return this._audioQualityState;
-        }
-
-        try {
-            const samples = await Promise.all(Array.from(this.consumers.entries(), async ([producerId, entry]) => {
-                const stats = await entry.consumer.getStats();
-                let inbound = null;
-                stats.forEach((report) => {
-                    if (report.type === 'inbound-rtp' && (report.kind === 'audio' || report.mediaType === 'audio')) {
-                        inbound = report;
-                    }
-                });
-                if (!inbound) return null;
-
-                const previous = this._consumerQualityPrevious.get(producerId) || {};
-                const totalSamples = Math.max(0, Number(inbound.totalSamplesReceived) || 0);
-                const concealedSamples = Math.max(0, Number(inbound.concealedSamples) || 0);
-                const emittedCount = Math.max(0, Number(inbound.jitterBufferEmittedCount) || 0);
-                const jitterBufferDelay = Math.max(0, Number(inbound.jitterBufferDelay) || 0);
-                const packetsDiscarded = Math.max(0, Number(inbound.packetsDiscarded) || 0);
-                const totalDelta = Math.max(0, totalSamples - (previous.totalSamples || 0));
-                const concealedDelta = Math.max(0, concealedSamples - (previous.concealedSamples || 0));
-                const emittedDelta = Math.max(0, emittedCount - (previous.emittedCount || 0));
-                const bufferDelayDelta = Math.max(0, jitterBufferDelay - (previous.jitterBufferDelay || 0));
-                const discardedDelta = Math.max(0, packetsDiscarded - (previous.packetsDiscarded || 0));
-
-                this._consumerQualityPrevious.set(producerId, {
-                    totalSamples, concealedSamples, emittedCount, jitterBufferDelay, packetsDiscarded
-                });
-
-                return {
-                    jitterMs: Math.max(0, Number(inbound.jitter) || 0) * 1000,
-                    jitterBufferMs: emittedDelta ? bufferDelayDelta / emittedDelta * 1000 : 0,
-                    concealmentRate: totalDelta ? concealedDelta / totalDelta : 0,
-                    packetsDiscarded: discardedDelta
-                };
-            }));
-            const validSamples = samples.filter(Boolean);
-            if (!validSamples.length) return this._audioQualityState;
-
-            const aggregate = validSamples.reduce((result, sample) => ({
-                jitterMs: Math.max(result.jitterMs, sample.jitterMs),
-                jitterBufferMs: Math.max(result.jitterBufferMs, sample.jitterBufferMs),
-                concealmentRate: Math.max(result.concealmentRate, sample.concealmentRate),
-                packetsDiscarded: result.packetsDiscarded + sample.packetsDiscarded
-            }), { jitterMs: 0, jitterBufferMs: 0, concealmentRate: 0, packetsDiscarded: 0 });
-
-            this._audioQualityState = {
-                ...aggregate,
-                level: classifyInboundAudioQuality(aggregate),
-                peerCount: validSamples.length,
-                lastUpdatedAt: Date.now(),
-                lastError: null
-            };
-            return this._audioQualityState;
-        } catch (error) {
-            this._audioQualityState = {
-                ...this._audioQualityState,
-                lastUpdatedAt: Date.now(),
-                lastError: error?.message || String(error)
-            };
-            return this._audioQualityState;
-        }
+        this._audioQualityState = await collectConsumersAudioQuality({
+            consumers: this.consumers,
+            previousByProducer: this._consumerQualityPrevious,
+            currentQualityState: this._audioQualityState
+        });
+        return this._audioQualityState;
     }
 
     // 订阅其他人的音频
@@ -419,17 +287,12 @@ class MediasoupClient {
                 return;
             }
 
-            // 移除内置 Audio 元素创建逻辑，改为将 Track 传递给上层处理 (SocketContext)
-            // 这样可以复用应用统一的 AudioContext 管道 (支持音量调节、静音等)
             const track = consumer.track;
-
             this.consumers.set(producerId, { consumer, peerId: producerPeerId });
 
             if (this.onNewConsumer) {
                 this.onNewConsumer(producerPeerId, producerId, track);
             }
-
-
 
             consumer.on('transportclose', () => {
                 this._closeConsumer(producerId);
@@ -450,18 +313,15 @@ class MediasoupClient {
         this._isJoining = false;
         this._isJoined = false;
 
-        // 关闭所有 consumer
         for (const [producerId] of this.consumers) {
             this._closeConsumer(producerId);
         }
 
-        // 关闭 producer
         if (this.producer) {
             this.producer.close();
             this.producer = null;
         }
 
-        // 关闭 transports
         if (this.sendTransport) {
             this.sendTransport.close();
             this.sendTransport = null;
@@ -474,21 +334,10 @@ class MediasoupClient {
         this.roomId = null;
         this.device = null;
         this._sfuSessionId = null;
-        this._audioNetworkState = {
-            ...this._audioNetworkState,
-            profile: 'good',
-            maxBitrate: 96000,
-            packetsSent: 0,
-            packetsLost: 0,
-            lastUpdatedAt: 0,
-            lastError: null
-        };
+        this._audioNetworkState = createInitialAudioNetworkState();
         this._audioAdaptationState = createAudioAdaptationState();
         this._consumerQualityPrevious.clear();
-        this._audioQualityState = {
-            level: 'idle', jitterMs: 0, jitterBufferMs: 0, concealmentRate: 0,
-            packetsDiscarded: 0, peerCount: 0, lastUpdatedAt: 0, lastError: null
-        };
+        this._audioQualityState = createInitialAudioQualityState();
         this.pendingConsumerIds.clear();
         for (const timer of this.consumerRetries.values()) clearTimeout(timer);
         this.consumerRetries.clear();
@@ -503,161 +352,12 @@ class MediasoupClient {
         }
     }
 
-    // === 私有方法 ===
-
-    async _createSendTransport(sessionId) {
-        const transportInfo = await this._request('createWebRtcTransport', {
-            roomId: this.roomId,
-            sfuSessionId: this._sfuSessionId,
-            type: 'send'
-        });
-
-        if (transportInfo.error) throw new Error(transportInfo.error);
-        this._assertActive(sessionId);
-
-        // 获取 ICE Servers
-        const iceServers = Array.isArray(this.iceServers) && this.iceServers.length > 0
-            ? this.iceServers
-            : getIceServers();
-
-        // 关键：创建发送 Transport
-        const sendTransport = this.device.createSendTransport({
-            ...transportInfo,
-            iceServers,
-            iceTransportPolicy: 'all', // 允许所有类型 (relay/srflx/host)
-        });
-        this.sendTransport = sendTransport;
-
-        // 监听 Connect 事件 (DTLS 握手)
-        sendTransport.on('connect', async ({ dtlsParameters }, callback, errback) => {
-            try {
-                this._assertActive(sessionId);
-                if (this.sendTransport !== sendTransport) {
-                    throw new Error('Send transport is no longer active.');
-                }
-
-                // 强制设置 DTLS 角色为 client，确保与服务端的 server/auto 角色握手成功
-                // 虽然 mediasoup-client 默认就是 client，但显式声明更安全
-                dtlsParameters.role = 'client';
-
-                const response = await this._request('connectTransport', {
-                    roomId: this.roomId,
-                    sfuSessionId: this._sfuSessionId,
-                    transportId: sendTransport.id,
-                    dtlsParameters
-                });
-                this._assertActive(sessionId);
-                if (this.sendTransport !== sendTransport) {
-                    throw new Error('Send transport is no longer active.');
-                }
-                if (response.error) throw new Error(response.error);
-                callback();
-            } catch (err) {
-                if (this._isActive(sessionId) && this.sendTransport === sendTransport) {
-                    console.error('[MediasoupClient] Send Transport connect failed:', err);
-                }
-                errback(err);
-            }
-        });
-
-        // 监听 Produce 事件
-        sendTransport.on('produce', async ({ kind, rtpParameters }, callback, errback) => {
-            try {
-                this._assertActive(sessionId);
-                if (this.sendTransport !== sendTransport) {
-                    throw new Error('Send transport is no longer active.');
-                }
-
-                const { id, error } = await this._request('produce', {
-                    roomId: this.roomId,
-                    sfuSessionId: this._sfuSessionId,
-                    transportId: sendTransport.id,
-                    kind,
-                    rtpParameters
-                });
-                this._assertActive(sessionId);
-                if (this.sendTransport !== sendTransport) {
-                    throw new Error('Send transport is no longer active.');
-                }
-                if (error) throw new Error(error);
-
-                callback({ id });
-            } catch (err) {
-                if (this._isActive(sessionId) && this.sendTransport === sendTransport) {
-                    console.error('[MediasoupClient] Produce failed:', err);
-                }
-                errback(err);
-            }
-        });
-
-        // 监听连接状态
-        sendTransport.on('connectionstatechange', (state) => {
-            if (state === 'failed' && this._isActive(sessionId) && this.sendTransport === sendTransport) {
-                this.onTransportFailure?.('发送');
-            }
-        });
+    _createSendTransport(sessionId) {
+        return createSendTransport(this, sessionId, getIceServers);
     }
 
-    async _createRecvTransport(sessionId) {
-        const transportInfo = await this._request('createWebRtcTransport', {
-            roomId: this.roomId,
-            sfuSessionId: this._sfuSessionId,
-            type: 'recv'
-        });
-
-        if (transportInfo.error) throw new Error(transportInfo.error);
-        this._assertActive(sessionId);
-
-        // 获取 ICE Servers
-        const iceServers = Array.isArray(this.iceServers) && this.iceServers.length > 0
-            ? this.iceServers
-            : getIceServers();
-
-        // 关键：创建接收 Transport
-        const recvTransport = this.device.createRecvTransport({
-            ...transportInfo,
-            iceServers,
-            iceTransportPolicy: 'all'
-        });
-        this.recvTransport = recvTransport;
-
-        // 监听 Connect 事件
-        recvTransport.on('connect', async ({ dtlsParameters }, callback, errback) => {
-            try {
-                this._assertActive(sessionId);
-                if (this.recvTransport !== recvTransport) {
-                    throw new Error('Receive transport is no longer active.');
-                }
-
-                // 强制角色
-                dtlsParameters.role = 'client';
-
-                const response = await this._request('connectTransport', {
-                    roomId: this.roomId,
-                    sfuSessionId: this._sfuSessionId,
-                    transportId: recvTransport.id,
-                    dtlsParameters
-                });
-                this._assertActive(sessionId);
-                if (this.recvTransport !== recvTransport) {
-                    throw new Error('Receive transport is no longer active.');
-                }
-                if (response.error) throw new Error(response.error);
-                callback();
-            } catch (err) {
-                if (this._isActive(sessionId) && this.recvTransport === recvTransport) {
-                    console.error('[MediasoupClient] Recv Transport connect failed:', err);
-                }
-                errback(err);
-            }
-        });
-
-        // 监听连接状态
-        recvTransport.on('connectionstatechange', (state) => {
-            if (state === 'failed' && this._isActive(sessionId) && this.recvTransport === recvTransport) {
-                this.onTransportFailure?.('接收');
-            }
-        });
+    _createRecvTransport(sessionId) {
+        return createRecvTransport(this, sessionId, getIceServers);
     }
 
     _closeConsumer(producerId) {

@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { FiLogIn, FiMail, FiUser, FiLock, FiX } from 'react-icons/fi';
 
 const getInitialDisplayName = () => {
@@ -29,6 +30,14 @@ const AuthModal = ({
     const titleId = activeMode === 'login' ? 'auth-modal-title-login' : 'auth-modal-title-register';
     const descriptionId = `${titleId}-description`;
 
+    useEffect(() => {
+        const handleEscape = (event) => {
+            if (event.key === 'Escape' && !pending) onClose?.();
+        };
+        window.addEventListener('keydown', handleEscape);
+        return () => window.removeEventListener('keydown', handleEscape);
+    }, [onClose, pending]);
+
     const submit = async (event) => {
         event.preventDefault();
 
@@ -40,9 +49,10 @@ const AuthModal = ({
         await onRegister?.({ email, password, displayName });
     };
 
-    return (
+    return createPortal(
         <div
             className="modal-overlay auth-modal-overlay"
+            role="presentation"
             onClick={onClose}
         >
             <div
@@ -167,7 +177,8 @@ const AuthModal = ({
                     </button>
                 </form>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };
 

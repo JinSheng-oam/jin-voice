@@ -1,34 +1,23 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createVoiceCaptureConstraints, enumerateAudioDevices, requestInitialAudioSetup } from '../lib/audioDevices';
-import {
-    AUDIO_PROCESSING_MODES,
-    getAiInputFormatIssue,
-    getAudioLevelMetrics,
-    getCaptureProcessingOptions,
-    loadAiNoiseSuppressionModule,
-    sanitizeAudioProcessingMode,
-    supportsAiNoiseSuppression
-} from '../lib/audioProcessing';
-import { configureVoiceLimiter, getVoiceTransmissionDecision } from '../lib/audioUtils';
+import { AUDIO_PROCESSING_MODES, getCaptureProcessingOptions } from '../lib/audioProcessing';
+import { getVoiceTransmissionDecision } from '../lib/audioUtils';
 import { useAudioControlRefs } from './audio/useAudioControlRefs';
 import { useAudioProcessingStatus } from './audio/useAudioProcessingStatus';
 import { useMicrophoneSwitch } from './audio/useMicrophoneSwitch';
 import { useStreamVolumeMonitoring } from './audio/useStreamVolumeMonitoring';
 import { useOutgoingTrackRecovery } from './audio/useOutgoingTrackRecovery';
 import { useLocalMonitorPlayback } from './audio/useLocalMonitorPlayback';
+import { useOutgoingStreamBuilder } from './audio/useOutgoingStreamBuilder';
+import { useAudioLevelMonitor } from './audio/useAudioLevelMonitor';
+import { useAudioStreamRecovery } from './audio/useAudioStreamRecovery';
 import {
     buildInputSignature,
-    createEmptyAudioLevelHealth,
-    disconnectAudioNode,
     getTrackDiagnostics,
     stopStreamTracks
 } from './audio/audioPipelineUtils';
 import { usePushToTalkControls } from './audio/usePushToTalkControls';
-import { recordClientMetric } from '../lib/telemetry';
 
-const OUTGOING_MAKEUP_GAIN = 1.25;
-const STREAM_RECOVERY_MIN_INTERVAL_MS = 1500;
-const STREAM_RECOVERY_MAX_BACKOFF_MS = 10000;
 const MUTED_TRACK_RECOVERY_DELAY_MS = 1800;
 
 export const useLocalAudioPipeline = ({
@@ -60,18 +49,7 @@ export const useLocalAudioPipeline = ({
     setMicVolume
 }) => {
     const [voiceTransmissionState, setVoiceTransmissionState] = useState('live');
-    const audioContextRef = useRef(null);
-    const analyserRef = useRef(null);
-    const analyserSourceRef = useRef(null);
-    const analyserSinkRef = useRef(null);
-    const voiceAnalyserRef = useRef(null);
-    const voiceAnalyserSourceRef = useRef(null);
-    const voiceAnalyserInputStreamRef = useRef(null);
-    const volumeFrameRef = useRef(null);
     const lastMuteStateRef = useRef(null);
-    const analyserStreamRef = useRef(null);
-    const analyserInputStreamRef = useRef(null);
-    const analyserResumeCleanupRef = useRef(null);
     const localMonitorAudioRef = useRef(null);
     const localMonitorStreamRef = useRef(null);
     const localMonitorSourceTrackIdRef = useRef('');
@@ -86,41 +64,28 @@ export const useLocalAudioPipeline = ({
         pushToTalkEnabled, pushToTalkKey, voiceActivationOpenSensitivity,
         voiceActivationReleaseDelay, voiceActivationNoiseTolerance
     });
-    const micVolumePublishRef = useRef({ volume: 0, time: 0 });
-    const liveMicVolumeRef = useRef(0);
-    const liveVoiceVolumeRef = useRef(0);
-    const audioLevelHealthRef = useRef(createEmptyAudioLevelHealth());
     const lastVoiceDetectedAtRef = useRef(0);
     const monitorVoiceGateMutedRef = useRef(false);
     const monitorLastVoiceDetectedAtRef = useRef(0);
     const currentInputDeviceIdRef = useRef('');
     const appliedInputSignatureRef = useRef('');
-    const monitoringSetupVersionRef = useRef(0);
-    const microphoneGainContextRef = useRef(null);
-    const microphoneGainSourceRef = useRef(null);
-    const microphoneGainNodeRef = useRef(null);
-    const microphoneCompressorRef = useRef(null);
-    const microphoneLimiterRef = useRef(null);
-    const microphoneGainDestinationRef = useRef(null);
-    const microphoneGainSinkRef = useRef(null);
-    const microphoneGainResumeCleanupRef = useRef(null);
-    const aiNoiseSuppressionProcessorRef = useRef(null);
-    const { audioProcessingRuntimeRef, audioProcessingStatus, updateAudioProcessingStatus } =
-        useAudioProcessingStatus(audioProcessingMode);
-    const mutedTrackRecoveryTimerRef = useRef(null);
-    const streamRecoveryInFlightRef = useRef(false);
-    const streamRecoveryMetaRef = useRef({
-        attempts: 0,
-        lastReason: null,
-        lastError: null,
-        lastStartedAt: 0,
-        lastSucceededAt: 0,
-        lastFailedAt: 0,
-        nextAllowedAt: 0,
-        lastLoggedAt: 0
-    });
     const initialAudioSetupInFlightRef = useRef(false);
     const audioSessionActiveRef = useRef(audioSessionActive);
+
+    const { audioProcessingRuntimeRef, audioProcessingStatus, updateAudioProcessingStatus } =
+        useAudioProcessingStatus(audioProcessingMode);
+
+    const {
+        microphoneLimiterRef,
+        cleanupMicrophoneGainPipeline,
+        cleanupAiNoiseSuppression,
+        buildOutgoingStream
+    } = useOutgoingStreamBuilder({
+        audioProcessingMode,
+        microphoneEnhancementEnabled,
+        rawInputStreamRef,
+        updateAudioProcessingStatus
+    });
 
     useEffect(() => {
         audioSessionActiveRef.current = audioSessionActive;
@@ -190,82 +155,6 @@ export const useLocalAudioPipeline = ({
             localMonitorAudioRef.current.srcObject = null;
         }
     }, []);
-
-    const cleanupMicrophoneGainPipeline = useCallback(() => {
-        microphoneGainResumeCleanupRef.current?.();
-        microphoneGainResumeCleanupRef.current = null;
-        disconnectAudioNode(microphoneGainSourceRef.current);
-        disconnectAudioNode(microphoneGainNodeRef.current);
-        disconnectAudioNode(microphoneCompressorRef.current);
-        disconnectAudioNode(microphoneLimiterRef.current);
-        disconnectAudioNode(microphoneGainSinkRef.current);
-        microphoneGainSourceRef.current = null;
-        microphoneGainNodeRef.current = null;
-        microphoneCompressorRef.current = null;
-        microphoneLimiterRef.current = null;
-        microphoneGainDestinationRef.current = null;
-        microphoneGainSinkRef.current = null;
-
-        if (microphoneGainContextRef.current && microphoneGainContextRef.current.state !== 'closed') {
-            microphoneGainContextRef.current.close().catch(() => {
-                /* noop cleanup */
-            });
-        }
-
-        microphoneGainContextRef.current = null;
-    }, []);
-
-    const cleanupAiNoiseSuppression = useCallback(() => {
-        const processor = aiNoiseSuppressionProcessorRef.current;
-        aiNoiseSuppressionProcessorRef.current = null;
-
-        try {
-            processor?.stopProcessing?.();
-        } catch {
-            /* noop cleanup */
-        }
-    }, []);
-
-    const stopVolumeMonitoring = useCallback(() => {
-        if (volumeFrameRef.current) {
-            cancelAnimationFrame(volumeFrameRef.current);
-            volumeFrameRef.current = null;
-        }
-
-        analyserResumeCleanupRef.current?.();
-        analyserResumeCleanupRef.current = null;
-
-        disconnectAudioNode(analyserSourceRef.current);
-        disconnectAudioNode(analyserSinkRef.current);
-        disconnectAudioNode(voiceAnalyserSourceRef.current);
-        stopStreamTracks(analyserInputStreamRef.current);
-        stopStreamTracks(voiceAnalyserInputStreamRef.current);
-        analyserSourceRef.current = null;
-        analyserSinkRef.current = null;
-        analyserRef.current = null;
-        voiceAnalyserRef.current = null;
-        voiceAnalyserSourceRef.current = null;
-        voiceAnalyserInputStreamRef.current = null;
-        analyserStreamRef.current = null;
-        analyserInputStreamRef.current = null;
-    }, []);
-
-    const publishMicVolume = useCallback((nextVolume, force = false) => {
-        liveMicVolumeRef.current = nextVolume;
-
-        const now = performance.now();
-        const previous = micVolumePublishRef.current;
-        const changedEnough = Math.abs(nextVolume - previous.volume) >= 4;
-        const staleEnough = now - previous.time >= 120;
-        const zeroTransition = nextVolume === 0 && previous.volume !== 0;
-
-        if (!force && !changedEnough && !staleEnough && !zeroTransition) {
-            return;
-        }
-
-        micVolumePublishRef.current = { volume: nextVolume, time: now };
-        setMicVolume(nextVolume);
-    }, [setMicVolume]);
 
     const syncStreamMuteState = useCallback((activeStream, muted) => {
         activeStream?.getAudioTracks().forEach((track) => {
@@ -350,185 +239,6 @@ export const useLocalAudioPipeline = ({
         });
     }, [attachPreviewStream, isMuted, replacePeerAudioTrack, setStream, syncStreamMuteState]);
 
-    const buildOutgoingStream = useCallback(async (inputStream, isStillActive = () => true) => {
-        // `rawInputStreamRef` is the stable source for metering and ear-return.
-        // Any enhancement pipeline must preserve that separation, otherwise we reintroduce
-        // the old class of bugs where ear-return works but the sent track is silent (or vice versa).
-        const previousRawInputStream = rawInputStreamRef.current;
-        const requestedMode = sanitizeAudioProcessingMode(audioProcessingMode);
-        const aiSupported = supportsAiNoiseSuppression();
-        const sourceTrack = inputStream.getAudioTracks?.()[0];
-        let processingSourceStream = inputStream;
-        let effectiveMode = requestedMode;
-        let fallbackReason = null;
-        let lastError = null;
-        let nextAiProcessor = null;
-
-        if (requestedMode === AUDIO_PROCESSING_MODES.AI) {
-            if (!aiSupported) {
-                effectiveMode = AUDIO_PROCESSING_MODES.STANDARD;
-                fallbackReason = '当前浏览器不支持 AI 音轨处理，已回退到标准降噪';
-            } else if (!sourceTrack) {
-                effectiveMode = AUDIO_PROCESSING_MODES.STANDARD;
-                fallbackReason = '麦克风音轨不可用，已回退到标准降噪';
-            } else {
-                let processor = null;
-
-                try {
-                    updateAudioProcessingStatus({ status: 'loading' });
-                    if (sourceTrack.applyConstraints) {
-                        await sourceTrack.applyConstraints({
-                            sampleRate: { exact: 48000 },
-                            channelCount: { exact: 1 }
-                        });
-                    }
-
-                    const formatIssue = getAiInputFormatIssue(sourceTrack.getSettings?.() || {});
-                    if (formatIssue) throw new Error(formatIssue);
-
-                    const { NoiseSuppressionProcessor } = await loadAiNoiseSuppressionModule();
-                    if (!NoiseSuppressionProcessor.isSupported()) {
-                        throw new Error('MediaStreamTrack Insertable Streams is unavailable');
-                    }
-
-                    processor = new NoiseSuppressionProcessor();
-                    const processedTrack = await processor.startProcessing(sourceTrack);
-                    if (!processedTrack || processedTrack.readyState === 'ended') {
-                        throw new Error('RNNoise returned an unavailable audio track');
-                    }
-
-                    nextAiProcessor = processor;
-                    processingSourceStream = new MediaStream([processedTrack]);
-                } catch (error) {
-                    try {
-                        processor?.stopProcessing?.();
-                    } catch {
-                        /* noop cleanup */
-                    }
-
-                    effectiveMode = AUDIO_PROCESSING_MODES.STANDARD;
-                    lastError = error?.message || String(error);
-                    fallbackReason = 'AI 降噪初始化失败，已回退到标准降噪';
-                    console.warn('[Audio] RNNoise unavailable, using browser noise suppression:', error);
-                }
-            }
-
-            if (effectiveMode === AUDIO_PROCESSING_MODES.STANDARD && sourceTrack?.applyConstraints) {
-                try {
-                    await sourceTrack.applyConstraints(createVoiceCaptureConstraints({
-                        ...getCaptureProcessingOptions(AUDIO_PROCESSING_MODES.STANDARD)
-                    }));
-                } catch (error) {
-                    lastError = lastError || error?.message || String(error);
-                }
-            }
-        }
-
-        if (!isStillActive()) {
-            try {
-                nextAiProcessor?.stopProcessing?.();
-            } catch {
-                /* noop cleanup */
-            }
-            if (processingSourceStream !== inputStream) {
-                stopStreamTracks(processingSourceStream);
-            }
-            stopStreamTracks(inputStream);
-            return null;
-        }
-
-        // Keep the previous outgoing chain alive while the lazy RNNoise module initializes.
-        // Tear it down only after the replacement track is ready to minimize audible gaps.
-        cleanupMicrophoneGainPipeline();
-        cleanupAiNoiseSuppression();
-        aiNoiseSuppressionProcessorRef.current = nextAiProcessor;
-        rawInputStreamRef.current = inputStream;
-
-        if (previousRawInputStream && previousRawInputStream !== inputStream) {
-            stopStreamTracks(previousRawInputStream);
-        }
-
-        updateAudioProcessingStatus({
-            requestedMode,
-            effectiveMode,
-            status: fallbackReason ? 'fallback' : 'active',
-            aiSupported,
-            fallbackReason,
-            lastError
-        });
-
-        if (!microphoneEnhancementEnabled) {
-            return processingSourceStream;
-        }
-
-        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-        if (!AudioContextClass) {
-            return processingSourceStream;
-        }
-
-        const microphoneGainContext = new AudioContextClass({ latencyHint: 'interactive' });
-        microphoneGainContextRef.current = microphoneGainContext;
-
-        const ensureMicrophoneGainContext = () => {
-            if (microphoneGainContext.state !== 'suspended') return;
-
-            microphoneGainContext.resume().catch(() => {
-                /* wait for user interaction */
-            });
-        };
-
-        ensureMicrophoneGainContext();
-
-        const source = microphoneGainContext.createMediaStreamSource(processingSourceStream);
-        const gainNode = microphoneGainContext.createGain();
-        const compressor = microphoneGainContext.createDynamicsCompressor();
-        const limiter = microphoneGainContext.createDynamicsCompressor();
-        const destination = microphoneGainContext.createMediaStreamDestination();
-        const silentSink = microphoneGainContext.createGain();
-
-        gainNode.gain.value = OUTGOING_MAKEUP_GAIN;
-        compressor.threshold.value = -18;
-        compressor.knee.value = 8;
-        compressor.ratio.value = 2;
-        compressor.attack.value = 0.006;
-        compressor.release.value = 0.14;
-        configureVoiceLimiter(limiter);
-        silentSink.gain.value = 0;
-
-        source.connect(gainNode);
-        gainNode.connect(compressor);
-        compressor.connect(limiter);
-        limiter.connect(destination);
-        limiter.connect(silentSink);
-
-        silentSink.connect(microphoneGainContext.destination);
-
-        microphoneGainSourceRef.current = source;
-        microphoneGainNodeRef.current = gainNode;
-        microphoneCompressorRef.current = compressor;
-        microphoneLimiterRef.current = limiter;
-        microphoneGainDestinationRef.current = destination;
-        microphoneGainSinkRef.current = silentSink;
-
-        window.addEventListener('pointerdown', ensureMicrophoneGainContext);
-        window.addEventListener('keydown', ensureMicrophoneGainContext);
-        window.addEventListener('touchstart', ensureMicrophoneGainContext);
-
-        microphoneGainResumeCleanupRef.current = () => {
-            window.removeEventListener('pointerdown', ensureMicrophoneGainContext);
-            window.removeEventListener('keydown', ensureMicrophoneGainContext);
-            window.removeEventListener('touchstart', ensureMicrophoneGainContext);
-        };
-
-        return destination.stream;
-    }, [
-        audioProcessingMode,
-        cleanupAiNoiseSuppression,
-        cleanupMicrophoneGainPipeline,
-        microphoneEnhancementEnabled,
-        updateAudioProcessingStatus
-    ]);
-
     const applyInitialAudioStream = useEffectEvent(async (
         initialStream,
         inputSignature,
@@ -548,78 +258,22 @@ export const useLocalAudioPipeline = ({
         applyActiveStream(outgoingStream, inputSignature, activeInputDeviceId);
     });
 
-    const recoverEndedStream = useCallback(async (reason = 'unknown') => {
-        if (
-            !audioSessionActiveRef.current ||
-            streamRecoveryInFlightRef.current ||
-            !navigator.mediaDevices?.getUserMedia
-        ) {
-            return;
-        }
-
-        const now = performance.now();
-        const recoveryMeta = streamRecoveryMetaRef.current;
-        if (now < recoveryMeta.nextAllowedAt) {
-            return;
-        }
-
-        streamRecoveryInFlightRef.current = true;
-        updateAudioProcessingStatus({ status: 'recovering' });
-        streamRecoveryMetaRef.current = {
-            ...recoveryMeta,
-            attempts: recoveryMeta.attempts + 1,
-            lastReason: reason,
-            lastStartedAt: now,
-            nextAllowedAt: now + STREAM_RECOVERY_MIN_INTERVAL_MS
-        };
-
-        try {
-            const fallbackDeviceId = currentInputDeviceIdRef.current || selectedAudioInputRef.current;
-            const nextSignature = buildInputSignature({
-                deviceId: fallbackDeviceId,
-                audioProcessingMode,
-                microphoneEnhancementEnabled
-            });
-            const freshInputStream = await requestInputStream(fallbackDeviceId);
-            const outgoingStream = await buildOutgoingStream(freshInputStream, () => audioSessionActiveRef.current);
-            if (!outgoingStream) return;
-            applyActiveStream(outgoingStream, nextSignature, fallbackDeviceId);
-            const succeededAt = performance.now();
-            recordClientMetric('audio_recovery_succeeded', succeededAt - now);
-            streamRecoveryMetaRef.current = {
-                ...streamRecoveryMetaRef.current,
-                attempts: 0,
-                lastError: null,
-                lastSucceededAt: succeededAt,
-                nextAllowedAt: succeededAt + STREAM_RECOVERY_MIN_INTERVAL_MS
-            };
-        } catch (error) {
-            const failedAt = performance.now();
-            recordClientMetric('audio_recovery_failed', failedAt - now);
-            const attempts = streamRecoveryMetaRef.current.attempts;
-            const backoff = Math.min(
-                STREAM_RECOVERY_MAX_BACKOFF_MS,
-                STREAM_RECOVERY_MIN_INTERVAL_MS * (2 ** Math.min(attempts, 3))
-            );
-            const shouldLog = failedAt - streamRecoveryMetaRef.current.lastLoggedAt > 5000;
-            streamRecoveryMetaRef.current = {
-                ...streamRecoveryMetaRef.current,
-                lastError: error?.message || String(error),
-                lastFailedAt: failedAt,
-                nextAllowedAt: failedAt + backoff,
-                lastLoggedAt: shouldLog ? failedAt : streamRecoveryMetaRef.current.lastLoggedAt
-            };
-            if (shouldLog) {
-                console.error('[Audio] Failed to recover ended outgoing stream:', error);
-            }
-            updateAudioProcessingStatus({
-                status: 'error',
-                lastError: error?.message || String(error)
-            });
-        } finally {
-            streamRecoveryInFlightRef.current = false;
-        }
-    }, [applyActiveStream, audioProcessingMode, buildOutgoingStream, microphoneEnhancementEnabled, requestInputStream, selectedAudioInputRef, updateAudioProcessingStatus]);
+    const {
+        mutedTrackRecoveryTimerRef,
+        streamRecoveryInFlightRef,
+        streamRecoveryMetaRef,
+        recoverEndedStream
+    } = useAudioStreamRecovery({
+        audioSessionActiveRef,
+        currentInputDeviceIdRef,
+        selectedAudioInputRef,
+        audioProcessingMode,
+        microphoneEnhancementEnabled,
+        requestInputStream,
+        buildOutgoingStream,
+        applyActiveStream,
+        updateAudioProcessingStatus
+    });
 
     const syncVoiceActivationState = useCallback((volume, activeStream) => {
         if (!activeStream) return;
@@ -684,6 +338,19 @@ export const useLocalAudioPipeline = ({
         voiceActivationOpenSensitivityRef, voiceActivationReleaseDelayRef, voiceActivationThresholdRef
     ]);
 
+    const {
+        audioContextRef,
+        liveVoiceVolumeRef,
+        audioLevelHealthRef,
+        monitoringSetupVersionRef,
+        publishMicVolume,
+        stopVolumeMonitoring,
+        setupVolumeMonitoring
+    } = useAudioLevelMonitor({
+        setMicVolume,
+        syncVoiceActivationState
+    });
+
     usePushToTalkControls({
         activeOutgoingStreamRef,
         liveVoiceVolumeRef,
@@ -694,124 +361,6 @@ export const useLocalAudioPipeline = ({
         stream,
         syncVoiceActivationState
     });
-
-    const setupVolumeMonitoring = useCallback((inputStream, outputStream = inputStream) => {
-        const setupVersion = ++monitoringSetupVersionRef.current;
-        stopVolumeMonitoring();
-        audioLevelHealthRef.current = createEmptyAudioLevelHealth();
-
-        const initMonitoring = async () => {
-            try {
-                if (!audioContextRef.current) {
-                    audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-                }
-
-                const audioContext = audioContextRef.current;
-                const ensureAnalyserContext = () => {
-                    if (audioContext.state !== 'suspended') return;
-
-                    audioContext.resume().catch(() => {
-                        /* wait for user interaction */
-                    });
-                };
-
-                ensureAnalyserContext();
-
-                const analyserInputStream = inputStream.clone();
-                const voiceAnalyserInputStream = outputStream.clone();
-
-                if (setupVersion !== monitoringSetupVersionRef.current) {
-                    stopStreamTracks(analyserInputStream);
-                    stopStreamTracks(voiceAnalyserInputStream);
-                    return;
-                }
-
-                const source = audioContext.createMediaStreamSource(analyserInputStream);
-                const analyser = audioContext.createAnalyser();
-                const voiceSource = audioContext.createMediaStreamSource(voiceAnalyserInputStream);
-                const voiceAnalyser = audioContext.createAnalyser();
-                const silentGain = audioContext.createGain();
-                analyser.fftSize = 2048;
-                analyser.smoothingTimeConstant = 0.85;
-                voiceAnalyser.fftSize = 1024;
-                voiceAnalyser.smoothingTimeConstant = 0.72;
-                source.connect(analyser);
-                analyser.connect(silentGain);
-                voiceSource.connect(voiceAnalyser);
-                voiceAnalyser.connect(silentGain);
-                silentGain.gain.value = 0;
-                silentGain.connect(audioContext.destination);
-
-                analyserSourceRef.current = source;
-                analyserRef.current = analyser;
-                voiceAnalyserSourceRef.current = voiceSource;
-                voiceAnalyserRef.current = voiceAnalyser;
-                analyserSinkRef.current = silentGain;
-                analyserStreamRef.current = outputStream;
-                analyserInputStreamRef.current = analyserInputStream;
-                voiceAnalyserInputStreamRef.current = voiceAnalyserInputStream;
-
-                const cleanupInteractionResume = () => {
-                    window.removeEventListener('pointerdown', ensureAnalyserContext);
-                    window.removeEventListener('keydown', ensureAnalyserContext);
-                    window.removeEventListener('touchstart', ensureAnalyserContext);
-                };
-
-                window.addEventListener('pointerdown', ensureAnalyserContext);
-                window.addEventListener('keydown', ensureAnalyserContext);
-                window.addEventListener('touchstart', ensureAnalyserContext);
-
-                const dataArray = new Float32Array(analyser.fftSize);
-                const voiceDataArray = new Float32Array(voiceAnalyser.fftSize);
-                let lastSampleAt = 0;
-                const checkVolume = (timestamp = performance.now()) => {
-                    if (!analyserRef.current || !voiceAnalyserRef.current) return;
-
-                    if (timestamp - lastSampleAt < 32) {
-                        volumeFrameRef.current = requestAnimationFrame(checkVolume);
-                        return;
-                    }
-                    lastSampleAt = timestamp;
-
-                    const monitoredTrack = analyserInputStreamRef.current?.getAudioTracks?.()[0];
-                    if (!monitoredTrack || monitoredTrack.readyState === 'ended' || monitoredTrack.muted) {
-                        liveVoiceVolumeRef.current = 0;
-                        syncVoiceActivationState(0, analyserStreamRef.current);
-                        publishMicVolume(0);
-                        volumeFrameRef.current = requestAnimationFrame(checkVolume);
-                        return;
-                    }
-
-                    analyserRef.current.getFloatTimeDomainData(dataArray);
-                    voiceAnalyserRef.current.getFloatTimeDomainData(voiceDataArray);
-
-                    const rawMetrics = getAudioLevelMetrics(dataArray);
-                    const processedMetrics = getAudioLevelMetrics(voiceDataArray);
-                    liveVoiceVolumeRef.current = processedMetrics.volume;
-                    audioLevelHealthRef.current = {
-                        rawVolume: rawMetrics.volume,
-                        processedVolume: processedMetrics.volume,
-                        rawPeak: rawMetrics.peak,
-                        processedPeak: processedMetrics.peak,
-                        rawClipFrames: audioLevelHealthRef.current.rawClipFrames + (rawMetrics.clipped ? 1 : 0),
-                        processedClipFrames: audioLevelHealthRef.current.processedClipFrames + (processedMetrics.clipped ? 1 : 0),
-                        lastUpdatedAt: performance.now()
-                    };
-
-                    syncVoiceActivationState(processedMetrics.volume, analyserStreamRef.current);
-                    publishMicVolume(rawMetrics.volume);
-                    volumeFrameRef.current = requestAnimationFrame(checkVolume);
-                };
-
-                analyserResumeCleanupRef.current = cleanupInteractionResume;
-                checkVolume();
-            } catch (error) {
-                console.warn('Audio analyser not available:', error);
-            }
-        };
-
-        void initMonitoring();
-    }, [publishMicVolume, stopVolumeMonitoring, syncVoiceActivationState]);
 
     const runInitialAudioSetup = useEffectEvent(async (isStillActive) => {
         initialAudioSetupInFlightRef.current = true;
@@ -953,6 +502,7 @@ export const useLocalAudioPipeline = ({
         audioSessionActive,
         cleanupAiNoiseSuppression,
         cleanupMicrophoneGainPipeline,
+        monitoringSetupVersionRef,
         myVideoRef,
         publishMicVolume,
         setStream,
@@ -993,6 +543,7 @@ export const useLocalAudioPipeline = ({
         syncVoiceActivationState(liveVoiceVolumeRef.current, stream);
     }, [
         isMuted,
+        liveVoiceVolumeRef,
         pushToTalkEnabled,
         pushToTalkKey,
         stream,
@@ -1023,7 +574,15 @@ export const useLocalAudioPipeline = ({
             });
             audioContextRef.current = null;
         }
-    }, [cleanupAiNoiseSuppression, cleanupMicrophoneGainPipeline, myVideoRef, publishMicVolume, stopLocalMonitorStream, stopVolumeMonitoring]);
+    }, [
+        audioContextRef,
+        cleanupAiNoiseSuppression,
+        cleanupMicrophoneGainPipeline,
+        myVideoRef,
+        publishMicVolume,
+        stopLocalMonitorStream,
+        stopVolumeMonitoring
+    ]);
 
     const getAudioPipelineDiagnostics = useCallback(() => ({
         activeOutgoingTrack: getTrackDiagnostics(activeOutgoingStreamRef.current?.getAudioTracks?.()[0]),
@@ -1045,7 +604,15 @@ export const useLocalAudioPipeline = ({
         },
         hasOutgoingProcessing: microphoneEnhancementEnabled ||
             audioProcessingRuntimeRef.current.effectiveMode === AUDIO_PROCESSING_MODES.AI
-    }), [audioProcessingRuntimeRef, microphoneEnhancementEnabled, remoteAudioContextRef]);
+    }), [
+        audioLevelHealthRef,
+        audioProcessingRuntimeRef,
+        microphoneEnhancementEnabled,
+        microphoneLimiterRef,
+        remoteAudioContextRef,
+        streamRecoveryInFlightRef,
+        streamRecoveryMetaRef
+    ]);
 
     return {
         audioContextRef,

@@ -27,7 +27,7 @@ export const defaultSiteAppearance = {
 const useUIStore = create(
     persist(
         (set) => ({
-            theme: 'light', // 'dark', 'light', 'system'
+            theme: 'dark', // 'dark', 'light', 'system'
             setTheme: (theme) => set({ theme }),
             siteAppearance: defaultSiteAppearance,
             setSiteAppearance: (siteAppearance) => set((state) => ({

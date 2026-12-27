@@ -1,4 +1,4 @@
-import React, { useState, useContext, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useContext, useEffect, useMemo } from 'react';
 import { FiUsers, FiRadio, FiCompass, FiTrash2, FiEdit3, FiLogOut, FiShare2, FiLock, FiUnlock, FiVolumeX, FiWifi, FiWifiOff, FiCheckCircle, FiX } from 'react-icons/fi';
 import { SocketContext } from './socket-context';
 import { useAuth } from './useAuth';
@@ -13,47 +13,13 @@ import RoomManager from './components/RoomManager';
 import SfuDiagnosticsPanel from './components/SfuDiagnosticsPanel';
 import PreJoinModal from './components/PreJoinModal';
 import SettingsModal from './components/SettingsModal';
+import AppBackgroundMedia from './components/AppBackgroundMedia';
 import useUIStore from './stores/useUIStore';
 import useAudioStore from './stores/useAudioStore';
 import { useRoomSession } from './hooks/useRoomSession';
-import { apiRequest } from './lib/apiClient';
-import { defaultSiteAppearance } from './stores/useUIStore';
+import { useSiteAppearanceSync } from './hooks/useSiteAppearanceSync';
 import { showAlert, showConfirm, showPrompt } from './stores/useDialogStore';
 import { copyRoomInviteLink } from './lib/roomInvite';
-import { resolveApiAssetUrl } from './lib/connectionConfig';
-
-const AppBackgroundMedia = ({ appearance }) => {
-  const videoRef = useRef(null);
-  const isVideo = appearance?.backgroundMode === 'media' && appearance?.backgroundMediaType === 'video';
-  const mediaUrl = resolveApiAssetUrl(appearance?.backgroundImageUrl || '');
-
-  useEffect(() => {
-    const video = videoRef.current;
-    if (!video || !isVideo) return undefined;
-    const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
-    const syncPlayback = () => {
-      if (motionQuery.matches || document.hidden) video.pause();
-      else void video.play().catch(error => {
-        if (error.name !== 'AbortError') console.error('背景视频播放失败', error);
-      });
-    };
-    syncPlayback();
-    motionQuery.addEventListener('change', syncPlayback);
-    document.addEventListener('visibilitychange', syncPlayback);
-    return () => {
-      motionQuery.removeEventListener('change', syncPlayback);
-      document.removeEventListener('visibilitychange', syncPlayback);
-    };
-  }, [isVideo, mediaUrl]);
-
-  return (
-    <div className="app-background-media" aria-hidden="true">
-      {isVideo && mediaUrl ? (
-        <video ref={videoRef} key={mediaUrl} src={mediaUrl} loop muted playsInline preload="metadata" />
-      ) : null}
-    </div>
-  );
-};
 
 const App = () => {
   const { socket, socketConnectionStatus, roomNotice, clearRoomNotice, voiceTransmissionState } = useContext(SocketContext);
@@ -92,126 +58,7 @@ const App = () => {
     setSiteAppearance: state.setSiteAppearance
   })));
 
-  useEffect(() => {
-    const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-
-    const applyTheme = () => {
-      const resolvedTheme = theme === 'system'
-        ? (mediaQuery.matches ? 'dark' : 'light')
-        : theme;
-
-      document.documentElement.setAttribute('data-theme', resolvedTheme);
-      document.body.setAttribute('data-theme', resolvedTheme);
-      document.documentElement.style.colorScheme = resolvedTheme;
-      document.body.style.colorScheme = resolvedTheme;
-    };
-
-    applyTheme();
-
-    if (theme !== 'system') {
-      return undefined;
-    }
-
-    mediaQuery.addEventListener('change', applyTheme);
-    return () => mediaQuery.removeEventListener('change', applyTheme);
-  }, [theme]);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadSiteAppearance = async () => {
-      try {
-        const data = await apiRequest('/api/site-appearance');
-        if (!cancelled && data.appearance) {
-          setSiteAppearance(data.appearance);
-        }
-      } catch {
-        if (!cancelled) {
-          setSiteAppearance(defaultSiteAppearance);
-        }
-      }
-    };
-
-    void loadSiteAppearance();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [setSiteAppearance]);
-
-  useEffect(() => {
-    if (!socket) return undefined;
-
-    const handleSiteAppearanceUpdated = (nextAppearance) => {
-      setSiteAppearance(nextAppearance || defaultSiteAppearance);
-    };
-
-    socket.on('siteAppearanceUpdated', handleSiteAppearanceUpdated);
-
-    return () => {
-      socket.off('siteAppearanceUpdated', handleSiteAppearanceUpdated);
-    };
-  }, [setSiteAppearance, socket]);
-
-  useEffect(() => {
-    const root = document.documentElement;
-    const body = document.body;
-    const backgroundMode = siteAppearance?.backgroundMode || 'preset';
-    const backgroundPreset = siteAppearance?.backgroundPreset || 'aurora';
-    const backgroundImageUrl = resolveApiAssetUrl(siteAppearance?.backgroundImageUrl || '').trim();
-    const imageValue = backgroundImageUrl && siteAppearance?.backgroundMediaType !== 'video'
-      ? `url("${backgroundImageUrl.replace(/"/g, '\\"')}")`
-      : 'none';
-    const panelTransparency = Math.max(0, Math.min(100, siteAppearance?.panelOpacity ?? 8)) / 100;
-    const panelSurfaceOpacity = Math.max(0, (1 - panelTransparency) * 0.1);
-    const panelSoftOpacity = Math.min(panelSurfaceOpacity + 0.028, 0.12);
-    const panelBorderOpacity = Math.max(0.04, Math.min(panelSurfaceOpacity + 0.038, 0.16));
-    const panelGlowOpacity = Math.min((siteAppearance?.panelGlow ?? 12) / 100, 0.36);
-
-    root.setAttribute('data-background-mode', backgroundMode);
-    body.setAttribute('data-background-mode', backgroundMode);
-    root.setAttribute('data-background', backgroundPreset);
-    body.setAttribute('data-background', backgroundPreset);
-    root.style.setProperty('--site-background-image-url', imageValue);
-    root.style.setProperty('--site-background-blur', `${siteAppearance?.backgroundBlur ?? 16}px`);
-    root.style.setProperty('--site-background-opacity', `${(siteAppearance?.backgroundOpacity ?? 68) / 100}`);
-    root.style.setProperty('--site-panel-surface-opacity', `${panelSurfaceOpacity}`);
-    root.style.setProperty('--site-panel-soft-opacity', `${panelSoftOpacity}`);
-    root.style.setProperty('--site-panel-border-opacity', `${panelBorderOpacity}`);
-    root.style.setProperty('--site-panel-blur', `${siteAppearance?.panelBlur ?? 22}px`);
-    root.style.setProperty('--site-panel-glow-opacity', `${panelGlowOpacity}`);
-
-    root.style.setProperty('--lg-opacity', `${(siteAppearance?.lgOpacity ?? 12) / 100}`);
-    root.style.setProperty('--lg-blur', `${siteAppearance?.lgBlur ?? 24}px`);
-    root.style.setProperty('--lg-saturation', `${(siteAppearance?.lgSaturation ?? 120) / 100}`);
-    root.style.setProperty('--lg-brightness', `${(siteAppearance?.lgBrightness ?? 110) / 100}`);
-    root.style.setProperty('--lg-edge-highlight', `rgba(255, 255, 255, ${(siteAppearance?.lgEdgeHighlight ?? 25) / 100})`);
-    root.style.setProperty('--lg-edge-highlight-bottom', `rgba(255, 255, 255, ${(siteAppearance?.lgEdgeHighlightBottom ?? 5) / 100})`);
-    root.style.setProperty('--lg-inner-glow', `rgba(255, 255, 255, ${(siteAppearance?.lgInnerGlow ?? 15) / 100})`);
-    root.style.setProperty('--lg-inset-shadow', `rgba(0, 0, 0, ${(siteAppearance?.lgInsetShadow ?? 20) / 100})`);
-    root.style.setProperty('--lg-outer-shadow', `rgba(0, 0, 0, ${(siteAppearance?.lgOuterShadow ?? 30) / 100})`);
-
-    return () => {
-      root.style.removeProperty('--site-background-image-url');
-      root.style.removeProperty('--site-background-blur');
-      root.style.removeProperty('--site-background-opacity');
-      root.style.removeProperty('--site-panel-surface-opacity');
-      root.style.removeProperty('--site-panel-soft-opacity');
-      root.style.removeProperty('--site-panel-border-opacity');
-      root.style.removeProperty('--site-panel-blur');
-      root.style.removeProperty('--site-panel-glow-opacity');
-
-      root.style.removeProperty('--lg-opacity');
-      root.style.removeProperty('--lg-blur');
-      root.style.removeProperty('--lg-saturation');
-      root.style.removeProperty('--lg-brightness');
-      root.style.removeProperty('--lg-edge-highlight');
-      root.style.removeProperty('--lg-edge-highlight-bottom');
-      root.style.removeProperty('--lg-inner-glow');
-      root.style.removeProperty('--lg-inset-shadow');
-      root.style.removeProperty('--lg-outer-shadow');
-    };
-  }, [siteAppearance]);
+  useSiteAppearanceSync({ socket, theme, siteAppearance, setSiteAppearance });
 
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -573,7 +420,7 @@ const App = () => {
       )}
 
       {(!selectedRoomId || mobileTab === 'servers') && (
-        <div className="main-full-width">
+        <main className="main-full-width">
           <RoomManager
             currentUserName={displayName || '访客'}
             currentUserEmail={user?.email || ''}
@@ -589,7 +436,7 @@ const App = () => {
             recentRooms={recentRooms}
             onRemoveRecentRoom={removeRecentRoom}
           />
-        </div>
+        </main>
       )}
 
       <MobileNavBar

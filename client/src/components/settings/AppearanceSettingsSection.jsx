@@ -90,6 +90,7 @@ const AppearanceSettingsSection = ({ model }) => {
                                                     <button
                                                         key={option.id}
                                                         type="button"
+                                                        aria-pressed={siteAppearanceDraft.backgroundMode === option.id}
                                                         onClick={() => {
                                                             updateSiteAppearanceDraft({ backgroundMode: option.id });
                                                             if (option.id === 'preset') {
@@ -122,6 +123,7 @@ const AppearanceSettingsSection = ({ model }) => {
                                                     <button
                                                         key={option.id}
                                                         type="button"
+                                                        aria-pressed={siteAppearanceDraft.backgroundPreset === option.id}
                                                         onClick={() => {
                                                             const patch = { backgroundMode: 'preset', backgroundPreset: option.id };
                                                             updateSiteAppearanceDraft(patch);
@@ -164,10 +166,11 @@ const AppearanceSettingsSection = ({ model }) => {
 
                                             <div style={{ marginTop: '18px', paddingTop: '18px', borderTop: '1px solid var(--panel-card-border)' }}>
                                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                                    <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>背景模糊</label>
+                                                    <label htmlFor="site-background-blur" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>背景模糊</label>
                                                     <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{siteAppearanceDraft.backgroundBlur}px</span>
                                                 </div>
                                                 <input
+                                                    id="site-background-blur"
                                                     type="range"
                                                     min="0"
                                                     max="40"
@@ -180,10 +183,11 @@ const AppearanceSettingsSection = ({ model }) => {
 
                                             <div style={{ marginTop: '18px' }}>
                                                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                                                    <label style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>背景透明度</label>
+                                                    <label htmlFor="site-background-opacity" style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>背景透明度</label>
                                                     <span style={{ fontSize: '13px', color: 'var(--text-muted)' }}>{siteAppearanceDraft.backgroundOpacity}%</span>
                                                 </div>
                                                 <input
+                                                    id="site-background-opacity"
                                                     type="range"
                                                     min="0"
                                                     max="100"

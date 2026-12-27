@@ -9,7 +9,6 @@ import {
     FiRefreshCw,
     FiLock,
     FiGlobe,
-    FiRadio,
     FiTrash2,
     FiEdit3,
     FiUserPlus,
@@ -100,10 +99,6 @@ const RoomManager = ({
         <div className="room-manager-shell glass-panel">
             <section className="room-hero">
                 <div className="room-hero__copy">
-                    <span className="room-eyebrow">
-                        <FiRadio size={14} />
-                        JinVoice 房间面板
-                    </span>
                     <h1>浏览当前在线的语音空间</h1>
                     <p>
                         不登录也能先直接加入语音、聊天、创建房间和发起文件传输；
@@ -190,7 +185,7 @@ const RoomManager = ({
 
             <section className="room-list-header">
                 <div className="room-list-header__copy">
-                    <h3>房间列表</h3>
+                    <h2>房间列表</h2>
                     <p>
                         {isAuthenticated
                             ? `${currentUserName}${currentUserEmail ? ` (${currentUserEmail})` : ''} 已登录，可以创建或加入房间。`

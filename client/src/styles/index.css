@@ -111,100 +111,12 @@ p {
     display: flex;
 }
 
-.flex-col {
-    display: flex;
-    flex-direction: column;
-}
-
-.flex-1 {
-    flex: 1;
-}
-
-.items-center {
-    align-items: center;
-}
-
-.justify-between {
-    justify-content: space-between;
-}
-
-.justify-center {
-    justify-content: center;
-}
-
-.gap-2 {
-    gap: 0.5rem;
-}
-
-.gap-3 {
-    gap: 0.75rem;
-}
-
-.gap-4 {
-    gap: 1rem;
-}
-
-.p-4 {
-    padding: 1rem;
-}
-
-.h-full {
-    height: 100%;
-}
-
-.overflow-hidden {
-    overflow: hidden;
-}
-
-.overflow-y-auto {
-    overflow-y: auto;
-}
-
 .relative {
     position: relative;
 }
 
-.text-lg {
-    font-size: 1.125rem;
-}
-
-.text-sm {
-    font-size: 0.875rem;
-}
-
-.text-xs {
-    font-size: 0.75rem;
-}
-
-.font-bold {
-    font-weight: 700;
-}
-
-.whitespace-pre-wrap {
-    white-space: pre-wrap;
-}
-
-.break-words {
-    word-break: break-word;
-}
-
-
-
-
-
-
-[data-theme="dark"] .status-badge,
-[data-theme="dark"] .toggle-card,
-[data-theme="dark"] .modal-card {
+[data-theme="dark"] .status-badge {
     box-shadow: none;
-}
-
-[data-theme="dark"] .modal-card {
-    background: var(--bg-modal);
-}
-
-[data-theme="dark"] .toggle-card {
-    background: rgba(255, 255, 255, 0.03);
 }
 
 .btn-icon {
@@ -325,51 +237,6 @@ p {
     padding: 1.25rem;
 }
 
-.modal-content {
-    width: min(560px, 100%);
-    position: relative;
-}
-
-.modal-card {
-    padding: 1.5rem;
-    background: linear-gradient(180deg, var(--bg-elevated), rgba(8, 18, 31, 0.98));
-    border: 1px solid var(--border-light);
-    box-shadow: var(--shadow-panel);
-}
-
-.modal-card__header {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 1rem;
-    margin-bottom: 1.5rem;
-}
-
-.modal-card__header h3 {
-    font-size: 1.5rem;
-    margin-bottom: 0.35rem;
-}
-
-.modal-card__header p {
-    max-width: 32rem;
-}
-
-.modal-card__eyebrow {
-    display: inline-block;
-    margin-bottom: 0.6rem;
-    font-size: 0.75rem;
-    font-weight: 800;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-    color: var(--primary);
-}
-
-.modal-card__body {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-}
-
 .create-room-dialog {
     width: min(480px, 100%);
 }
@@ -439,13 +306,6 @@ p {
 
 .create-room-password {
     animation: appDialogIn 0.16s ease-out;
-}
-
-.modal-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.75rem;
-    margin-top: 1.5rem;
 }
 
 .modal-field {
@@ -582,84 +442,6 @@ p {
         opacity: 1;
         transform: translateY(0) scale(1);
     }
-}
-
-.toggle-card {
-    display: flex;
-    align-items: center;
-    gap: 1rem;
-    width: 100%;
-    padding: 1rem 1.05rem;
-    border-radius: var(--radius-lg);
-    border: 1px solid var(--border-light);
-    background: rgba(255, 255, 255, 0.04);
-    cursor: pointer;
-    text-align: left;
-    transition: border-color 0.2s ease, transform 0.2s ease, background 0.2s ease;
-}
-
-.toggle-card:hover {
-    transform: translateY(-1px);
-    border-color: var(--border-glow);
-}
-
-.toggle-card.active {
-    background: rgba(69, 214, 197, 0.1);
-    border-color: var(--border-glow);
-}
-
-.toggle-card__icon {
-    width: 44px;
-    height: 44px;
-    border-radius: 14px;
-    display: grid;
-    place-items: center;
-    background: rgba(255, 255, 255, 0.07);
-    flex-shrink: 0;
-}
-
-.toggle-card__content {
-    display: flex;
-    flex-direction: column;
-    gap: 0.2rem;
-}
-
-.toggle-card__content strong {
-    color: var(--text-primary);
-}
-
-.toggle-card__content span {
-    color: var(--text-secondary);
-    font-size: 0.88rem;
-}
-
-.toggle-card__switch {
-    margin-left: auto;
-    width: 52px;
-    height: 30px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
-    position: relative;
-    transition: background 0.2s ease;
-}
-
-.toggle-card__switch span {
-    position: absolute;
-    top: 4px;
-    left: 4px;
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    background: #fff;
-    transition: transform 0.2s ease;
-}
-
-.toggle-card__switch.on {
-    background: linear-gradient(135deg, var(--primary), var(--primary-strong));
-}
-
-.toggle-card__switch.on span {
-    transform: translateX(22px);
 }
 
 [data-theme="light"] .glass-panel {
@@ -866,156 +648,38 @@ p {
         padding: 0.8rem;
         align-items: flex-end;
     }
-
-    .modal-card {
-        border-radius: 24px 24px 0 0;
-    }
-
-    .modal-actions {
-        flex-direction: column-reverse;
-    }
-
-    .modal-actions .btn {
-        width: 100%;
-    }
 }
 
 @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-        scroll-behavior: auto !important;
+    html,
+body {
+        scroll-behavior: auto;
+    }
+
+    .blob,
+.room-card,
+.server-room-count,
+.loading-workspace__pulse-dot,
+.prejoin-backdrop,
+.prejoin-dialog,
+.dropdown-select-menu,
+.channel-context-menu {
+        animation: none !important;
+    }
+
+    .room-card,
+.btn,
+.server-icon,
+.control-btn,
+.prejoin-meter__track span {
+        transition-property: opacity, background-color, border-color, color, box-shadow;
+        transition-duration: 120ms;
+    }
+
+    .room-card:hover,
+.btn:hover:not(:disabled),
+.server-icon:hover,
+.control-btn:hover {
+        transform: none;
     }
 }
-
-/* Custom Dropdown Select */
-.dropdown-select-container {
-    position: relative;
-    width: 100%;
-    min-width: 0;
-}
-
-.dropdown-select-trigger {
-    display: flex;
-    width: 100%;
-    min-width: 0;
-    align-items: center;
-    justify-content: space-between;
-    height: var(--form-control-height);
-    min-height: var(--form-control-height);
-    padding: 0 var(--form-control-padding-inline);
-    border-radius: var(--form-control-radius);
-    background: color-mix(in srgb, var(--text-primary) 3%, transparent);
-    border: 1px solid var(--border-moderate);
-    outline: none;
-    cursor: pointer;
-    user-select: none;
-    transition: border-color 0.2s var(--ease-out), background 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out);
-    color: var(--text-normal);
-    font-size: var(--form-control-font-size);
-    font-family: inherit;
-    text-align: left;
-}
-
-.dropdown-select-trigger:hover {
-    border-color: var(--border-strong);
-    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-}
-
-.dropdown-select-trigger:disabled {
-    cursor: not-allowed;
-    opacity: 0.58;
-}
-
-.dropdown-select-trigger:focus-visible,
-.dropdown-select-trigger.open {
-    border-color: var(--border-glow);
-    box-shadow: 0 0 0 4px var(--primary-glow);
-    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-}
-
-.dropdown-select-label {
-    min-width: 0;
-    flex: 1;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.dropdown-select-icon {
-    color: var(--text-tertiary);
-    transition: transform 0.2s ease;
-    flex-shrink: 0;
-    margin-left: 8px;
-}
-
-.dropdown-select-trigger.open .dropdown-select-icon {
-    transform: rotate(180deg);
-}
-
-.dropdown-select-menu {
-    position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
-    margin-top: 8px;
-    background: var(--panel-card-glass);
-    border: 1px solid var(--panel-card-border);
-    border-radius: 12px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
-    -webkit-backdrop-filter: blur(var(--site-panel-blur, 16px));
-    backdrop-filter: blur(var(--site-panel-blur, 16px));
-    z-index: 100;
-    max-height: 240px;
-    overflow-y: auto;
-    padding: 6px;
-    animation: scaleIn 0.15s ease-out;
-    transform-origin: top;
-}
-
-.dropdown-select-item {
-    width: 100%;
-    padding: 10px 12px;
-    border: 0;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: 0.95rem;
-    display: flex;
-    align-items: center;
-    background: transparent;
-    color: var(--text-primary);
-    font-family: inherit;
-    text-align: left;
-    transition: background 0.15s ease, color 0.15s ease;
-}
-
-.dropdown-select-item > span {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.dropdown-select-item:hover:not(.disabled) {
-    background: var(--bg-subtle-panel-hover);
-}
-
-.dropdown-select-item.selected {
-    background: color-mix(in srgb, var(--primary) 12%, transparent);
-    color: var(--primary);
-}
-
-.dropdown-select-item.disabled {
-    cursor: not-allowed;
-    opacity: 0.5;
-}
-
-.dropdown-select-check {
-    flex-shrink: 0;
-    margin-left: 8px;
-}
-
-

@@ -9,7 +9,6 @@
     -webkit-backdrop-filter: blur(10px);
     backdrop-filter: blur(10px);
     animation: fadeIn 0.12s ease-out;
-    will-change: opacity;
 }
 
 .prejoin-dialog {
@@ -25,7 +24,6 @@
     backdrop-filter: blur(var(--site-panel-blur));
     color: var(--text-primary);
     animation: appDialogIn 0.18s ease-out;
-    will-change: transform, opacity;
 }
 
 .prejoin-header,
@@ -57,15 +55,6 @@
     color: var(--text-secondary);
     font-size: 0.88rem;
     line-height: 1.5;
-}
-
-.prejoin-kicker {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    color: var(--primary);
-    font-size: 0.82rem;
-    font-weight: 700;
 }
 
 .prejoin-device-grid {
@@ -132,7 +121,7 @@
     height: 6px;
     overflow: hidden;
     border-radius: 999px;
-    background: rgba(255, 255, 255, 0.08);
+    background: var(--border-moderate);
 }
 
 .prejoin-meter__track span {
@@ -145,7 +134,7 @@
 
 .prejoin-error {
     margin: -0.35rem 0 1rem;
-    color: #ffaaa6;
+    color: var(--danger);
     font-size: 0.84rem;
 }
 
@@ -245,9 +234,13 @@
     }
 
     .prejoin-header,
-    .prejoin-body,
-    .prejoin-actions {
+.prejoin-body,
+.prejoin-actions {
         padding-inline: 1rem;
+    }
+
+    .prejoin-actions {
+        padding-bottom: calc(1rem + env(safe-area-inset-bottom));
     }
 
     .prejoin-actions .btn {
@@ -260,5 +253,3 @@
         transition: none;
     }
 }
-
-

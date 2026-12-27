@@ -70,16 +70,7 @@ const AdminUsersSection = ({ model }) => {
                                                 {adminUsers.map((member) => (
                                                     <div
                                                         key={member.id}
-                                                        style={{
-                                                            border: '1px solid color-mix(in srgb, var(--text-primary) 8%, transparent)',
-                                                            background: 'color-mix(in srgb, var(--text-primary) 2%, transparent)',
-                                                            borderRadius: '14px',
-                                                            padding: '14px 16px',
-                                                            display: 'flex',
-                                                            alignItems: 'center',
-                                                            justifyContent: 'space-between',
-                                                            gap: '16px'
-                                                        }}
+                                                        className="admin-user-row"
                                                     >
                                                         <div style={{ minWidth: 0, flex: 1 }}>
                                                             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -120,7 +111,7 @@ const AdminUsersSection = ({ model }) => {
                                                             </div>
                                                         </div>
 
-                                                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                                                        <div className="admin-user-row__actions">
                                                             <button
                                                                 type="button"
                                                                 className="btn btn-secondary"

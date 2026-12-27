@@ -9,13 +9,15 @@ const MobileNavBar = ({ activeTab, onTabChange, isRoomSelected }) => {
     ];
 
     return (
-        <nav className="mobile-bottom-nav">
+        <nav className="mobile-bottom-nav" aria-label="主导航">
             {items.map((item) => (
                 <button
                     key={item.id}
+                    type="button"
                     className={`nav-item ${activeTab === item.id ? 'active' : ''} ${item.disabled ? 'disabled' : ''}`}
                     onClick={() => !item.disabled && onTabChange(item.id)}
                     disabled={item.disabled}
+                    aria-current={activeTab === item.id ? 'page' : undefined}
                 >
                     <item.icon size={20} />
                     <span>{item.label}</span>

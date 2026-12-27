@@ -190,6 +190,15 @@ const SettingsModal = ({ onClose }) => {
     }, [isCapturingPushToTalkKey, setPushToTalkKey]);
 
     React.useEffect(() => {
+        if (isCapturingPushToTalkKey) return undefined;
+        const handleEscape = (event) => {
+            if (event.key === 'Escape') onClose?.();
+        };
+        window.addEventListener('keydown', handleEscape);
+        return () => window.removeEventListener('keydown', handleEscape);
+    }, [isCapturingPushToTalkKey, onClose]);
+
+    React.useEffect(() => {
         const handleResize = () => setIsMobile(window.innerWidth <= 768);
         window.addEventListener('resize', handleResize);
         return () => window.removeEventListener('resize', handleResize);
@@ -371,12 +380,9 @@ const SettingsModal = ({ onClose }) => {
             >
                 {/* 侧边栏导航 - 手机端变成顶部横向tabs */}
                 <div className="settings-modal__nav-shell">
-                    {/* 标题 - 手机端隐藏 */}
-                    {!isMobile && (
-                        <h2 className="settings-modal__title" id="settings-title">设置</h2>
-                    )}
+                    <h2 className="settings-modal__title" id="settings-title">设置</h2>
 
-                    <nav className="settings-modal__nav">
+                    <nav className="settings-modal__nav" aria-label="设置分类">
                         {menuItems.map(item => (
                             <React.Fragment key={item.id}>
                             <button

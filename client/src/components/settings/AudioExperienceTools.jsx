@@ -122,6 +122,7 @@ const AudioExperienceTools = ({ stream, selectedAudioOutput, audioQuality, audio
                             key={preset.id}
                             type="button"
                             className={`audio-preset-card ${audioPreset === preset.id ? 'is-active' : ''}`}
+                            aria-pressed={audioPreset === preset.id}
                             onClick={() => applyAudioPreset(preset.id)}
                         >
                             <span><strong>{preset.label}</strong>{audioPreset === preset.id && <FiCheck size={14} />}</span>

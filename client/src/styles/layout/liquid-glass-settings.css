@@ -1,0 +1,280 @@
+.liquid-glass-settings {
+    container-type: inline-size;
+    margin-top: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--panel-card-border);
+}
+
+.liquid-glass-settings__header {
+    display: grid;
+    gap: 4px;
+    margin-bottom: 24px;
+}
+
+.liquid-glass-settings__header h3,
+.liquid-glass-control-group__header h4 {
+    margin: 0;
+    color: var(--text-primary);
+}
+
+.liquid-glass-settings__header h3 {
+    font-size: 0.96rem;
+    font-weight: 700;
+}
+
+.liquid-glass-settings__header p,
+.liquid-glass-control-group__header p {
+    margin: 0;
+    color: var(--text-muted);
+    line-height: 1.5;
+}
+
+.liquid-glass-settings__header p {
+    font-size: 0.78rem;
+}
+
+.liquid-glass-settings__layout {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(260px, 4fr);
+    align-items: start;
+    gap: 24px;
+}
+
+.liquid-glass-controls,
+.liquid-glass-control-group,
+.liquid-glass-range-list {
+    display: grid;
+}
+
+.liquid-glass-controls {
+    gap: 32px;
+}
+
+.liquid-glass-control-group {
+    gap: 16px;
+}
+
+.liquid-glass-control-group + .liquid-glass-control-group {
+    padding-top: 24px;
+    border-top: 1px solid var(--panel-card-border);
+}
+
+.liquid-glass-control-group__header {
+    display: grid;
+    gap: 4px;
+}
+
+.liquid-glass-control-group__header h4 {
+    font-size: 0.84rem;
+}
+
+.liquid-glass-control-group__header p {
+    font-size: 0.72rem;
+}
+
+.liquid-glass-range-list {
+    gap: 16px;
+}
+
+.liquid-glass-range {
+    display: grid;
+    gap: 8px;
+}
+
+.liquid-glass-range__header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.liquid-glass-range__header label {
+    color: var(--text-secondary);
+    font-size: 0.8rem;
+}
+
+.liquid-glass-range__header output {
+    min-width: 52px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--bg-subtle-panel);
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.liquid-glass-range .settings-range-input {
+    width: 100%;
+}
+
+.liquid-glass-preview-column {
+    position: sticky;
+    top: 16px;
+    display: grid;
+    gap: 12px;
+}
+
+.liquid-glass-preview {
+    position: relative;
+    display: grid;
+    min-height: 224px;
+    padding: 16px;
+    place-items: stretch;
+    overflow: hidden;
+    border-radius: 16px;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.16);
+}
+
+.liquid-glass-preview > .glass-panel {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    width: 100%;
+    min-height: 192px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 16px;
+    border-radius: 14px;
+}
+
+.liquid-glass-preview__mark {
+    display: grid;
+    width: 40px;
+    height: 40px;
+    place-items: center;
+    border-radius: 10px;
+    background: var(--primary);
+    color: #fff;
+    font-size: 1.15rem;
+    font-weight: 800;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.18);
+}
+
+.liquid-glass-preview h4,
+.liquid-glass-preview p {
+    margin: 0;
+    text-align: center;
+}
+
+.liquid-glass-preview h4 {
+    color: var(--text-primary);
+    font-size: 0.84rem;
+    text-shadow: 0 1px 2px rgba(255, 255, 255, 0.36);
+}
+
+.liquid-glass-preview p {
+    color: var(--text-secondary);
+    font-size: 0.72rem;
+    font-weight: 500;
+}
+
+.liquid-glass-preview-toolbar {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+    border-radius: 12px;
+    background: var(--bg-subtle-panel);
+}
+
+.liquid-glass-preview-toolbar > div:first-child {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.liquid-glass-preview-toolbar span {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+}
+
+.liquid-glass-preview-toolbar strong {
+    color: var(--text-secondary);
+    font-size: 0.76rem;
+}
+
+.liquid-glass-preview-backgrounds {
+    display: grid;
+    grid-template-columns: repeat(4, 44px);
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.liquid-glass-preview-backgrounds button {
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: 2px solid transparent;
+    border-radius: 12px;
+    cursor: pointer;
+    opacity: 0.62;
+    transition: border-color 180ms var(--ease-out), opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+
+.liquid-glass-preview-backgrounds button:hover {
+    opacity: 0.88;
+}
+
+.liquid-glass-preview-backgrounds button.is-active {
+    border-color: var(--primary);
+    opacity: 1;
+}
+
+.liquid-glass-preview-backgrounds button:active {
+    transform: scale(0.97);
+}
+
+.liquid-glass-settings--compact .liquid-glass-settings__layout {
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 230px);
+    gap: 18px;
+}
+
+.liquid-glass-settings--compact .liquid-glass-controls {
+    gap: 16px;
+}
+
+.liquid-glass-settings--compact .liquid-glass-control-group {
+    gap: 10px;
+}
+
+.liquid-glass-settings--compact .liquid-glass-control-group + .liquid-glass-control-group {
+    padding-top: 12px;
+}
+
+.liquid-glass-settings--compact .liquid-glass-preview {
+    min-height: 230px;
+}
+
+.liquid-glass-settings--compact .liquid-glass-range-list {
+    gap: 9px;
+}
+
+@container (max-width: 600px) {
+    .liquid-glass-settings__layout,
+.liquid-glass-settings--compact .liquid-glass-settings__layout {
+        grid-template-columns: 1fr;
+    }
+
+    .liquid-glass-preview-column {
+        position: static;
+        order: -1;
+    }
+
+    .liquid-glass-preview {
+        min-height: 192px;
+    }
+
+    .liquid-glass-preview > .glass-panel {
+        min-height: 160px;
+    }
+}
+
+@container (max-width: 360px) {
+    .liquid-glass-preview-backgrounds {
+        grid-template-columns: repeat(2, 44px);
+        justify-content: start;
+    }
+}
