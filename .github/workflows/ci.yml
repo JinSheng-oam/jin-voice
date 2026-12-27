@@ -163,6 +163,7 @@ jobs:
           DEPLOY_PORT="${DEPLOY_PORT:-22}"
           target="$DEPLOY_USER@$DEPLOY_HOST"
           options=(-i "$HOME/.ssh/id_ed25519" -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15)
+          ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" 'grep -E "^(ID|VERSION_ID)=" /etc/os-release; systemctl --version | head -1; for tool in apt-get dnf yum ffmpeg turnserver; do if command -v "$tool" >/dev/null; then echo "$tool present"; fi; done'
           remote=$(ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" 'mktemp -d /tmp/jinvoice.XXXXXXXX')
           [[ "$remote" =~ ^/tmp/jinvoice\.[A-Za-z0-9]{8}$ ]]
           trap 'ssh "${options[@]}" -p "$DEPLOY_PORT" "$target" "rm -f $remote/jinvoice; rmdir $remote"' EXIT

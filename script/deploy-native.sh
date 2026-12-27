@@ -55,7 +55,20 @@ install_runtime() (
     command -v ffmpeg >/dev/null || packages+=(ffmpeg)
     command -v turnserver >/dev/null || packages+=(coturn)
     if (( ${#packages[@]} == 0 )); then exit 0; fi
-    [[ $mode == docker ]] && command -v apt-get >/dev/null || die "install ${packages[*]} before migration"
+    [[ $mode == docker ]] || die "install ${packages[*]} before migration"
+    if ! command -v apt-get >/dev/null; then
+        command -v dnf >/dev/null || die "install ${packages[*]} before migration"
+        missing=()
+        for pkg in "${packages[@]}"; do
+            if ! dnf -q list --available "$pkg" >/dev/null; then missing+=("$pkg"); fi
+        done
+        if (( ${#missing[@]} )); then die "not in enabled repositories: ${missing[*]}"; fi
+        dnf -y --setopt=install_weak_deps=False install "${packages[@]}"
+        if systemctl is-active --quiet coturn || systemctl is-enabled --quiet coturn; then
+            die "distribution coturn.service must be inactive and disabled"
+        fi
+        exit 0
+    fi
     export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l
     echo "Preparing runtime: ${packages[*]}"
     apt-get -o Acquire::Retries=2 update -qq
