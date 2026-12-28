@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GoVoiceClient } from '../lib/goVoiceClient';
-import { cleanupRemoteAudioEntry, playRemoteStream } from '../lib/remoteAudio';
+import { cleanupRemoteAudioEntry, playRemoteStream, unlockRemoteAudioPlayback } from '../lib/remoteAudio';
 import { canJoinSfuRoom, getSfuProduceReadiness } from '../lib/sfuAudioState';
 import { recordClientMetric } from '../lib/telemetry';
 
@@ -31,6 +31,7 @@ export const useSfuRoomAudio = ({
     const mediasoupClientRef = useRef(null);
     const remoteAudiosRef = useRef(new Map());
     const selectedAudioOutputRef = useRef(selectedAudioOutput);
+    const selectedRoomIdRef = useRef(selectedRoomId);
     const iceServersRef = useRef(iceServers);
 
     useEffect(() => {
@@ -46,11 +47,16 @@ export const useSfuRoomAudio = ({
     const retryHistory = useRef([]);
     const [audioQuality, setAudioQuality] = useState(EMPTY_AUDIO_QUALITY);
     const [restartRevision, setRestartRevision] = useState(0);
+    const [remoteAudioBlocked, setRemoteAudioBlocked] = useState(false);
     const previousQualityLevelRef = useRef('idle');
 
     useEffect(() => {
         selectedAudioOutputRef.current = selectedAudioOutput;
     }, [selectedAudioOutput]);
+
+    useEffect(() => {
+        selectedRoomIdRef.current = selectedRoomId;
+    }, [selectedRoomId]);
 
     const cleanupAllRemoteAudios = useCallback(() => {
         remoteAudiosRef.current.forEach((userData) => {
@@ -58,6 +64,7 @@ export const useSfuRoomAudio = ({
         });
         remoteAudiosRef.current.clear();
         setSfuConnectedPeers(new Set());
+        setRemoteAudioBlocked(false);
     }, []);
 
     const storeRemoteAudioEntry = useCallback((peerId, entry) => {
@@ -93,7 +100,8 @@ export const useSfuRoomAudio = ({
                 levelEnabled: Boolean(leveledPeersRef.current[peerId]),
                 isDeafened: isDeafenedRef.current,
                 selectedAudioOutput: selectedAudioOutputRef.current,
-                remoteAudioContextRef
+                remoteAudioContextRef,
+                onPlaybackBlocked: (blocked) => setRemoteAudioBlocked(Boolean(blocked))
             });
 
             storeRemoteAudioEntry(peerId, {
@@ -127,24 +135,52 @@ export const useSfuRoomAudio = ({
         return msClient;
     }, [attachConsumerHandlers, socket, selectedRoomId]);
 
+    const unlockRemoteAudio = useCallback((options = {}) => unlockRemoteAudioPlayback({
+        remoteAudioContextRef,
+        remoteAudiosRef,
+        isDeafened: isDeafenedRef.current,
+        createContext: options.createContext ?? Boolean(selectedRoomIdRef.current),
+        onBlockedChange: setRemoteAudioBlocked
+    }), [isDeafenedRef, remoteAudioContextRef]);
+
     useEffect(() => {
         const handleInteraction = () => {
-            const ctx = remoteAudioContextRef.current;
-            if (ctx && !isDeafenedRef.current && ctx.state === 'suspended') {
-                ctx.resume().catch(() => {
-                    /* noop resume */
-                });
+            if (!selectedRoomIdRef.current && !remoteAudioContextRef.current && remoteAudiosRef.current.size === 0) {
+                return;
             }
+            void unlockRemoteAudioPlayback({
+                remoteAudioContextRef,
+                remoteAudiosRef,
+                isDeafened: isDeafenedRef.current,
+                createContext: Boolean(selectedRoomIdRef.current),
+                onBlockedChange: setRemoteAudioBlocked
+            });
         };
 
+        const handleVisibilityChange = () => {
+            if (document.visibilityState !== 'visible') return;
+            if (!remoteAudioContextRef.current && remoteAudiosRef.current.size === 0) return;
+            void unlockRemoteAudioPlayback({
+                remoteAudioContextRef,
+                remoteAudiosRef,
+                isDeafened: isDeafenedRef.current,
+                createContext: false,
+                onBlockedChange: setRemoteAudioBlocked
+            });
+        };
+
+        window.addEventListener('pointerdown', handleInteraction);
         window.addEventListener('click', handleInteraction);
-        window.addEventListener('touchstart', handleInteraction);
+        window.addEventListener('touchend', handleInteraction);
         window.addEventListener('keydown', handleInteraction);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
 
         return () => {
+            window.removeEventListener('pointerdown', handleInteraction);
             window.removeEventListener('click', handleInteraction);
-            window.removeEventListener('touchstart', handleInteraction);
+            window.removeEventListener('touchend', handleInteraction);
             window.removeEventListener('keydown', handleInteraction);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
     }, [isDeafenedRef, remoteAudioContextRef]);
 
@@ -327,6 +363,8 @@ export const useSfuRoomAudio = ({
         remoteAudiosRef,
         sfuConnectedPeers,
         sfuRoomJoined,
-        audioQuality
+        audioQuality,
+        remoteAudioBlocked,
+        unlockRemoteAudio
     };
 };

@@ -322,6 +322,20 @@
     font-size: 0.84rem;
 }
 
+.channel-inline-alert.audio-unlock-alert {
+    width: 100%;
+    text-align: left;
+    cursor: pointer;
+    background: rgba(250, 176, 5, 0.14);
+    color: var(--warning, #f59f00);
+    border-color: rgba(250, 176, 5, 0.34);
+    font-weight: 600;
+}
+
+.channel-inline-alert.audio-unlock-alert:hover {
+    background: rgba(250, 176, 5, 0.22);
+}
+
 .channel-section-heading {
     display: flex;
     align-items: center;

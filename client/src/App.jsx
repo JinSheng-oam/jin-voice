@@ -22,7 +22,7 @@ import { showAlert, showConfirm, showPrompt } from './stores/useDialogStore';
 import { copyRoomInviteLink } from './lib/roomInvite';
 
 const App = () => {
-  const { socket, socketConnectionStatus, roomNotice, clearRoomNotice, voiceTransmissionState } = useContext(SocketContext);
+  const { socket, socketConnectionStatus, roomNotice, clearRoomNotice, voiceTransmissionState, unlockRemoteAudio } = useContext(SocketContext);
   const { isAuthenticated, isLoading, user, displayName, openAuthModal, logout, isAdmin } = useAuth();
 
   const {
@@ -269,6 +269,7 @@ const App = () => {
 
   const handleConfirmEntry = async ({ joinMuted }) => {
     if (!pendingEntry || isEnteringRoom) return;
+    void unlockRemoteAudio?.({ createContext: true });
     setIsMuted(Boolean(joinMuted));
     setIsEnteringRoom(true);
 

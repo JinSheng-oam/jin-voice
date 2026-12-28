@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { connectPlaybackOutput, observePlayback, playRemoteStream, syncRemoteAudioOutputDevice, syncRemotePlaybackVolume } from '../remoteAudio';
+import {
+    connectPlaybackOutput,
+    observePlayback,
+    playRemoteStream,
+    shouldUseDirectMediaPlayback,
+    syncRemoteAudioOutputDevice,
+    syncRemotePlaybackVolume,
+    unlockRemoteAudioPlayback
+} from '../remoteAudio';
 import { resolveMemberVolumes } from '../audioUtils';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -56,7 +64,101 @@ describe('deafened remote playback', () => {
 
         expect(gainNode.gain.value).toBe(expected);
         expect(audioContext.resume).not.toHaveBeenCalled();
+        expect(audio.muted).toBe(true);
+        expect(audio.volume).toBe(0);
     });
+});
+
+test('unlockRemoteAudioPlayback pre-creates context, resumes interrupted audio, and retries paused elements', async () => {
+    const audioSession = { type: 'ambient' };
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14)', audioSession });
+
+    const audioContext = {
+        state: 'interrupted',
+        resume: vi.fn(async () => {
+            audioContext.state = 'running';
+        })
+    };
+    vi.stubGlobal('window', {
+        AudioContext: function AudioContext() {
+            return audioContext;
+        }
+    });
+
+    const pausedAudio = {
+        paused: true,
+        play: vi.fn(async () => {
+            pausedAudio.paused = false;
+        })
+    };
+    const runningAudio = { paused: false, play: vi.fn() };
+    const remoteAudioContextRef = { current: null };
+    const remoteAudiosRef = {
+        current: new Map([
+            ['peer-1', { audioElement: pausedAudio }],
+            ['peer-2', { audioElement: runningAudio }]
+        ])
+    };
+    const onBlockedChange = vi.fn();
+
+    const unlocked = await unlockRemoteAudioPlayback({
+        remoteAudioContextRef,
+        remoteAudiosRef,
+        isDeafened: false,
+        createContext: true,
+        onBlockedChange
+    });
+
+    expect(unlocked).toBe(true);
+    expect(audioSession.type).toBe('play-and-record');
+    expect(remoteAudioContextRef.current).toBe(audioContext);
+    expect(audioContext.resume).toHaveBeenCalledOnce();
+    expect(pausedAudio.play).toHaveBeenCalledOnce();
+    expect(runningAudio.play).not.toHaveBeenCalled();
+    expect(onBlockedChange).toHaveBeenCalledWith(false);
+});
+
+test('iOS WebKit bypasses Web Audio for remote streams and flags autoplay blocks cleanly', async () => {
+    const audioSession = { type: 'auto' };
+    vi.stubGlobal('navigator', {
+        userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+        platform: 'iPhone',
+        maxTouchPoints: 5,
+        audioSession
+    });
+    expect(shouldUseDirectMediaPlayback()).toBe(true);
+
+    const AudioContextSpy = vi.fn();
+    vi.stubGlobal('window', { AudioContext: AudioContextSpy });
+    const audio = {
+        paused: true,
+        play: vi.fn().mockRejectedValue(new Error('NotAllowedError')),
+        setAttribute: vi.fn(),
+        style: {}
+    };
+    vi.stubGlobal('document', {
+        createElement: () => audio,
+        body: { appendChild: vi.fn() }
+    });
+    const onPlaybackBlocked = vi.fn();
+
+    playRemoteStream({
+        remoteStream: {},
+        userId: 'peer-pc',
+        userVolumes: { 'peer-pc': 100 },
+        isDeafened: false,
+        selectedAudioOutput: '',
+        remoteAudioContextRef: { current: null },
+        onPlaybackBlocked
+    });
+
+    await Promise.resolve();
+    expect(AudioContextSpy).not.toHaveBeenCalled();
+    expect(audioSession.type).toBe('play-and-record');
+    expect(audio._gainNode).toBeUndefined();
+    expect(audio.muted).toBe(false);
+    expect(audio.playsInline).toBe(true);
+    expect(onPlaybackBlocked).toHaveBeenCalledWith(true);
 });
 
 test('output guard preserves quiet samples and rounds peaks symmetrically', () => {

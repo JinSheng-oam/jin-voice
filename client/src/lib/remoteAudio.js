@@ -2,6 +2,25 @@ import { configureVoiceLimiter, getPlaybackGainValue } from './audioUtils';
 
 const getAudioContextClass = () => window.AudioContext || window.webkitAudioContext;
 const normalizeSinkId = (sinkId) => (sinkId && sinkId !== 'default' ? sinkId : '');
+const isContextResumable = (ctx) => Boolean(ctx && ctx.state && ctx.state !== 'running' && ctx.state !== 'closed');
+
+export const shouldUseDirectMediaPlayback = () => {
+    if (typeof navigator === 'undefined') return false;
+    const ua = navigator.userAgent || '';
+    return /iP(hone|ad|od)/i.test(ua) ||
+        (navigator.platform === 'MacIntel' && Number(navigator.maxTouchPoints) > 1);
+};
+
+const configureMobileAudioSession = (type = 'play-and-record') => {
+    if (typeof navigator === 'undefined' || !navigator.audioSession) return;
+    try {
+        if (navigator.audioSession.type !== type) {
+            navigator.audioSession.type = type;
+        }
+    } catch {
+        /* ignore unsupported audioSession transitions */
+    }
+};
 
 const ensureSharedAudioContext = (remoteAudioContextRef) => {
     const AudioContextClass = getAudioContextClass();
@@ -127,8 +146,11 @@ const setLeveler = (audio, enabled) => {
 
 const updatePlayback = (audio, volume, deafened, level = false) => {
     const gain = deafened ? 0 : getPlaybackGainValue(volume);
-    audio.muted = deafened;
     if (audio._gainNode) {
+        // Keep the hidden <audio> element muted so mobile browsers allow autoplay
+        // without duplicating Web Audio output while still decoding WebRTC audio.
+        audio.muted = true;
+        audio.volume = 0;
         const { gain: param, context } = audio._gainNode;
         if (audio._targetGain !== gain) {
             if (param.setTargetAtTime && audio._targetGain !== undefined) {
@@ -147,40 +169,116 @@ const updatePlayback = (audio, volume, deafened, level = false) => {
         }
         setLeveler(audio, level);
     } else {
+        audio.muted = deafened || gain === 0;
         audio.volume = Math.min(gain, 1);
     }
 };
 
 export const playRemoteStream = ({
     remoteStream, userId, userVolumes, isDeafened, selectedAudioOutput, remoteAudioContextRef,
-    levelEnabled = false
+    levelEnabled = false, onPlaybackBlocked
 }) => {
+    configureMobileAudioSession('play-and-record');
     const audio = document.createElement('audio');
     audio.id = `sfu-audio-${userId}`;
     audio.srcObject = remoteStream;
+    audio.autoplay = true;
     audio.playsInline = true;
+    audio.setAttribute?.('playsinline', '');
     audio.style.display = 'none';
-    try {
-        const ctx = ensureSharedAudioContext(remoteAudioContextRef);
-        const limiter = ensureMasterLimiter(ctx);
-        audio._source = ctx.createMediaStreamSource(remoteStream);
-        audio._gainNode = ctx.createGain();
-        audio._source.connect(audio._gainNode);
-        audio._gainNode.connect(limiter);
-        // Keep the WebRTC element alive without duplicating the Web Audio output.
-        audio.volume = 0;
-        if (!isDeafened && ctx.state === 'suspended') ctx.resume().catch(() => {});
-    } catch (error) {
-        disconnectNode(audio._source);
-        disconnectNode(audio._gainNode);
-        audio._source = audio._gainNode = null;
-        console.error('[SFU] Web Audio unavailable; playback capped at 100%:', error);
+    if (!shouldUseDirectMediaPlayback()) {
+        try {
+            const ctx = ensureSharedAudioContext(remoteAudioContextRef);
+            const limiter = ensureMasterLimiter(ctx);
+            audio._source = ctx.createMediaStreamSource(remoteStream);
+            audio._gainNode = ctx.createGain();
+            audio._source.connect(audio._gainNode);
+            audio._gainNode.connect(limiter);
+            // Keep the WebRTC element muted & alive without duplicating Web Audio output.
+            audio.muted = true;
+            audio.volume = 0;
+            if (!isDeafened && isContextResumable(ctx)) {
+                // On mobile Chromium, ctx.resume() outside a user gesture can stay pending
+                // indefinitely instead of rejecting, so flag blocked until it reaches running.
+                onPlaybackBlocked?.(true);
+                Promise.resolve(ctx.resume()).then(() => {
+                    if (!isDeafened && !isContextResumable(ctx) && audio.paused !== true) {
+                        onPlaybackBlocked?.(false);
+                    }
+                }).catch(() => {
+                    if (!isDeafened) onPlaybackBlocked?.(true);
+                });
+            }
+        } catch (error) {
+            disconnectNode(audio._source);
+            disconnectNode(audio._gainNode);
+            audio._source = audio._gainNode = null;
+            console.error('[SFU] Web Audio unavailable; playback capped at 100%:', error);
+        }
     }
     updatePlayback(audio, userVolumes[userId], isDeafened, levelEnabled);
     void routeOutput(audio._gainNode ? remoteAudioContextRef.current : audio, selectedAudioOutput);
     document.body.appendChild(audio);
-    audio.play().catch(() => {});
+    const playPromise = audio.play?.();
+    if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+            if (!isDeafened) onPlaybackBlocked?.(true);
+        });
+    }
     return audio;
+};
+
+export const unlockRemoteAudioPlayback = async ({
+    remoteAudioContextRef,
+    remoteAudiosRef,
+    isDeafened = false,
+    createContext = false,
+    onBlockedChange
+} = {}) => {
+    if (isDeafened) {
+        onBlockedChange?.(false);
+        return true;
+    }
+    configureMobileAudioSession('play-and-record');
+
+    let ctx = remoteAudioContextRef?.current || null;
+    if (!ctx && createContext && !shouldUseDirectMediaPlayback() && getAudioContextClass()) {
+        try {
+            ctx = ensureSharedAudioContext(remoteAudioContextRef);
+        } catch {
+            ctx = null;
+        }
+    }
+
+    let blocked = false;
+    const tasks = [];
+    // Trigger ctx.resume() and audio.play() synchronously in the same user-gesture tick.
+    if (ctx && isContextResumable(ctx)) {
+        tasks.push(
+            Promise.resolve(ctx.resume())
+                .then(() => {
+                    if (isContextResumable(ctx)) blocked = true;
+                })
+                .catch(() => {
+                    blocked = true;
+                })
+        );
+    }
+
+    const entries = Array.from(remoteAudiosRef?.current?.values?.() || []);
+    for (const { audioElement } of entries) {
+        if (!audioElement || typeof audioElement.play !== 'function') continue;
+        if (audioElement.paused === false) continue;
+        tasks.push(
+            Promise.resolve(audioElement.play()).catch(() => {
+                blocked = true;
+            })
+        );
+    }
+
+    await Promise.all(tasks);
+    onBlockedChange?.(blocked);
+    return !blocked;
 };
 
 export const syncRemotePlaybackVolume = ({
@@ -188,14 +286,18 @@ export const syncRemotePlaybackVolume = ({
 }) => {
     const ctx = remoteAudioContextRef.current;
     remoteAudiosRef.current.forEach(({ audioElement }, peerId) => {
-        if (audioElement) updatePlayback(audioElement, userVolumes[peerId], isDeafened, !!leveledPeers[peerId]);
+        if (!audioElement) return;
+        updatePlayback(audioElement, userVolumes[peerId], isDeafened, !!leveledPeers[peerId]);
+        if (!isDeafened && audioElement.paused && typeof audioElement.play === 'function') {
+            Promise.resolve(audioElement.play()).catch(() => {});
+        }
     });
     if (!ctx || ctx.state === 'closed') return;
     // A previous suspend may still be pending when the user unmutes.
     const changed = ctx.__jinvoiceDeafened !== undefined && ctx.__jinvoiceDeafened !== isDeafened;
     ctx.__jinvoiceDeafened = isDeafened;
     if (isDeafened && (changed || ctx.state === 'running')) ctx.suspend().catch(() => {});
-    if (!isDeafened && (changed || ctx.state === 'suspended')) ctx.resume().catch(() => {});
+    if (!isDeafened && (changed || isContextResumable(ctx))) ctx.resume().catch(() => {});
 };
 
 // Meter taps do not feed the destination. Only the open member menu owns them.

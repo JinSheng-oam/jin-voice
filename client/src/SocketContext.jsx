@@ -173,7 +173,9 @@ const ContextProvider = ({ children }) => {
         remoteAudiosRef,
         sfuConnectedPeers,
         sfuRoomJoined,
-        audioQuality
+        audioQuality,
+        remoteAudioBlocked,
+        unlockRemoteAudio
     } = useSfuRoomAudio({
         socket,
         me,
@@ -347,9 +349,14 @@ const ContextProvider = ({ children }) => {
                 sfuConnectedPeers: Array.from(sfuConnectedPeers || []),
                 sfuRoomJoined,
                 sfu: mediasoupClientRef.current?.getDebugState?.() || null,
+                remoteAudioContextState: remoteAudioContextRef.current?.state || null,
+                remoteAudioBlocked,
                 remoteAudioEntries: Array.from(remoteAudiosRef.current?.entries?.() || []).map(([peerId, entry]) => ({
                     peerId,
                     hasAudioElement: Boolean(entry?.audioElement),
+                    usingWebAudio: Boolean(entry?.audioElement?._gainNode),
+                    audioPaused: typeof entry?.audioElement?.paused === 'boolean' ? entry.audioElement.paused : null,
+                    audioMuted: typeof entry?.audioElement?.muted === 'boolean' ? entry.audioElement.muted : null,
                     trackState: entry?.track
                         ? {
                             enabled: entry.track.enabled,
@@ -381,6 +388,7 @@ const ContextProvider = ({ children }) => {
         joinedRoomId,
         pushToTalkEnabled,
         pushToTalkKey,
+        remoteAudioBlocked,
         remoteAudiosRef,
         selectedRoomId,
         socketConnectionStatus,
@@ -460,7 +468,9 @@ const ContextProvider = ({ children }) => {
             selectedRoomId,
             setSelectedRoomId,
             disconnectPeer,
-            sfuRoomJoined
+            sfuRoomJoined,
+            remoteAudioBlocked,
+            unlockRemoteAudio
         }), [
             acceptFileTransfer,
             adjustUserVolume,
@@ -505,7 +515,9 @@ const ContextProvider = ({ children }) => {
             voiceActivationEnabled,
             voiceActivationThreshold,
             pushToTalkEnabled,
-            pushToTalkKey
+            pushToTalkKey,
+            remoteAudioBlocked,
+            unlockRemoteAudio
         ]);
 
     return (

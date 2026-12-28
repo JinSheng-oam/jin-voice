@@ -138,6 +138,28 @@ export class GoVoiceClient {
         if (link.sender.track !== track) await link.sender.replaceTrack(track);
     }
 
+    getDebugState() {
+        return {
+            engine: 'go-pion',
+            room: this.room || null,
+            me: this.me || null,
+            producerPaused: Boolean(this.producer?.paused),
+            links: Array.from(this.links.entries()).map(([sourceId, link]) => {
+                const track = sourceId === this.me ? link.sender?.track : null;
+                return {
+                    sourceId,
+                    direction: sourceId === this.me ? 'sendonly' : 'recvonly',
+                    connectionState: link.pc?.connectionState || 'unknown',
+                    iceConnectionState: link.pc?.iceConnectionState || 'unknown',
+                    iceGatheringState: link.pc?.iceGatheringState || 'unknown',
+                    trackReadyState: track?.readyState || null,
+                    trackEnabled: typeof track?.enabled === 'boolean' ? track.enabled : null,
+                    trackMuted: typeof track?.muted === 'boolean' ? track.muted : null
+                };
+            })
+        };
+    }
+
     leaveRoom() {
         this.socket.off('voiceAvailable', this.subscribe);
         this.socket.off('voiceEnded', this.closeLink);

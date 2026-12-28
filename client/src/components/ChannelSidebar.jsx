@@ -49,7 +49,9 @@ const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeav
         audioQuality,
         sfuConnectedPeers,
         selectedRoomId,
-        disconnectPeer
+        disconnectPeer,
+        remoteAudioBlocked,
+        unlockRemoteAudio
     } = useContext(SocketContext);
     const { user, pending, updateProfile, updateGuestDisplayName } = useAuth();
     const isSelfSpeaking = useAudioStore((state) => state.micVolume > 5);
@@ -304,6 +306,17 @@ const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeav
                     </div>
                 )}
 
+                {remoteAudioBlocked && !isDeafened && sfuConnectedPeers.size > 0 && (
+                    <button
+                        type="button"
+                        className="channel-inline-alert audio-unlock-alert"
+                        onClick={() => void unlockRemoteAudio?.({ createContext: true })}
+                    >
+                        <FiVolume2 size={14} />
+                        <span>浏览器拦截了语音自动播放，点此开启声音</span>
+                    </button>
+                )}
+
                 {(audioQuality?.level === 'fair' || audioQuality?.level === 'poor') && (
                     <div className={`channel-inline-alert audio-quality-alert is-${audioQuality.level}`} role="status">
                         <FiActivity size={14} />
@@ -458,7 +471,7 @@ const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeav
                         title={isDeafened ? '开启耳机' : '关闭耳机'}
                     >
                         {isDeafened ? <TbHeadphonesOff size={18} /> : <FiHeadphones size={18} />}
-                        <span>{isDeafened ? '已闭麦' : '耳机'}</span>
+                        <span>{isDeafened ? '已闭耳' : '耳机'}</span>
                     </button>
 
                     <button
