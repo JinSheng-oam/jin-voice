@@ -48,6 +48,15 @@ const AudioExperienceTools = ({ stream, selectedAudioOutput, audioQuality, audio
         };
     }, []);
 
+    useEffect(() => {
+        if (!loopbackRef.current) return;
+        loopbackRef.current.stop();
+        loopbackRef.current = null;
+        Promise.resolve().then(() => {
+            if (mountedRef.current) setLoopbackState('idle');
+        });
+    }, [selectedAudioOutput, stream]);
+
     const runCalibration = async () => {
         if (calibrationPhase !== 'idle') return;
         setCalibrationMessage('');

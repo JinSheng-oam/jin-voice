@@ -57,12 +57,19 @@ export const getSharedSocket = (serverUrl) => {
         ? new GoSocket(serverUrl, getPersistentGuestId())
         : io(serverUrl, createSocketOptions());
     if (!socket.createVoiceClient) {
+        socket.meId = '';
         socket.goSources = new Set();
         const reset = () => {
             socket.goRoom = null;
             socket.goSources.clear();
         };
-        socket.on('disconnect', reset);
+        socket.on('me', (id) => {
+            socket.meId = id || '';
+        });
+        socket.on('disconnect', () => {
+            socket.meId = '';
+            reset();
+        });
         socket.on('goVoiceRoom', ({ roomId }) => {
             reset();
             socket.goRoom = roomId;

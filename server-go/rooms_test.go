@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -107,5 +109,91 @@ func TestWebSocketRooms(t *testing.T) {
 			}
 			break
 		}
+	}
+}
+
+func TestChatImageServedViaHTTPAndRateLimited(t *testing.T) {
+	db := testDatabase(t)
+	srv := httptest.NewServer(routes(time.Now(), db, true))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	read := func(name string) any {
+		t.Helper()
+		for {
+			var ev event
+			if err := wsjson.Read(ctx, c, &ev); err != nil {
+				t.Fatal(err)
+			}
+			if ev.Event == name {
+				return ev.Data
+			}
+			switch ev.Event {
+			case "me", "roomsUpdated", "roomUsers":
+				continue
+			}
+			t.Fatalf("unexpected event waiting for %s: %+v", name, ev)
+		}
+	}
+	send := func(name string, data any) {
+		t.Helper()
+		if err := wsjson.Write(ctx, c, event{name, data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("createRoom", map[string]any{"roomName": "图片室", "isPrivate": false})
+	read("roomCreated")
+	read("roomJoined")
+
+	// Minimal valid 1x1 PNG.
+	pngBytes, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes)
+	imgPayload := map[string]any{"dataUrl": dataURL, "name": "dot.png", "width": 1, "height": 1}
+
+	var firstURL string
+	for i := 0; i < chatImageRateLimit; i++ {
+		send("sendMessage", map[string]any{"text": "", "image": imgPayload})
+		msg := read("receiveMessage").(map[string]any)
+		im := msg["image"].(map[string]any)
+		u := im["dataUrl"].(string)
+		if !strings.HasPrefix(u, "/api/chat-images/") || !strings.Contains(u, "?sig=") {
+			t.Fatalf("expected signed HTTP chat image URL, got %q", u)
+		}
+		if i == 0 {
+			firstURL = u
+		}
+	}
+	// Exceeding rate limit returns roomError.
+	send("sendMessage", map[string]any{"text": "", "image": imgPayload})
+	read("roomError")
+
+	// Signed URL fetches PNG bytes with nosniff.
+	res, err := srv.Client().Get(srv.URL + firstURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Content-Type") != "image/png" || res.Header.Get("X-Content-Type-Options") != "nosniff" || string(body) != string(pngBytes) {
+		t.Fatalf("unexpected image response: status=%d ct=%q len=%d", res.StatusCode, res.Header.Get("Content-Type"), len(body))
+	}
+
+	// Tampered signature is rejected.
+	badURL := strings.Split(firstURL, "?sig=")[0] + "?sig=" + strings.Repeat("0", 32)
+	badRes, err := srv.Client().Get(srv.URL + badURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badRes.Body.Close()
+	if badRes.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for bad sig, got %d", badRes.StatusCode)
 	}
 }

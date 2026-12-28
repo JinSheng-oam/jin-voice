@@ -23,9 +23,23 @@ var bridge string
 var server = "https://voice.jinworld.cn"
 var asyncKey = syscall.NewLazyDLL("user32.dll").NewProc("GetAsyncKeyState")
 
+func canonicalOrigin(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" || u.User != nil || !strings.EqualFold(u.Scheme, "https") {
+		return "", false
+	}
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if port != "" && port != "443" {
+		host += ":" + port
+	}
+	return "https://" + host, u.Path == "/" || u.Path == ""
+}
+
 func trusted(raw string) bool {
-	u, err := url.Parse(raw)
-	return err == nil && u.Hostname() != "" && u.User == nil && u.Scheme == "https" && u.Scheme+"://"+u.Host == server && (u.Path == "/" || u.Path == "")
+	origin, ok := canonicalOrigin(raw)
+	expected, expectedOK := canonicalOrigin(server)
+	return ok && expectedOK && origin == expected
 }
 
 func key(code string) int {

@@ -23,6 +23,12 @@ it('matches join results by id and keeps unrelated errors out of the join callba
     expect(failed).toHaveBeenCalledWith({ error: 'locked' });
     socket.receive({ event: 'voiceAvailable', data: 'peer' });
     expect(socket.sources.has('peer')).toBe(true);
+    socket.receive({ event: 'me', data: 'self-id' });
+    expect(socket.meId).toBe('self-id');
+    const pendingJoin = vi.fn();
+    socket.emit('joinRoom', { roomId: 'c', requestId: 3 }, pendingJoin);
     socket.disconnect();
+    expect(pendingJoin).toHaveBeenCalledWith({ error: '连接已断开' });
+    expect(socket.meId).toBe('');
     expect(socket.sources.size).toBe(0);
 });

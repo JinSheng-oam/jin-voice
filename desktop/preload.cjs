@@ -1,9 +1,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
+const isDev = process.argv.includes('--dev') || process.env.JINVOICE_DESKTOP_DEV === '1';
+
 const api = {
     isDesktop: true,
     platform: process.platform,
-    serverUrl: process.env.JINVOICE_DESKTOP_SERVER_URL || 'https://voice.jinworld.cn',
+    serverUrl: isDev
+        ? (process.env.JINVOICE_DESKTOP_DEV_URL || 'http://127.0.0.1:5173')
+        : (process.env.JINVOICE_DESKTOP_SERVER_URL || 'https://voice.jinworld.cn'),
     onPushToTalkChange: (callback) => {
         if (typeof callback !== 'function') {
             return () => {};

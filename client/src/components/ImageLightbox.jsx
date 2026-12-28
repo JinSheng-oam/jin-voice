@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { FiMaximize2, FiMinus, FiPlus, FiX } from 'react-icons/fi';
+import { resolveApiAssetUrl } from '../lib/connectionConfig';
 
 const IMAGE_ZOOM_MIN = 0.5;
 const IMAGE_ZOOM_FIT = 1;
@@ -39,11 +40,44 @@ const ImageLightbox = ({ image, onClose }) => {
         };
     };
 
-    const applyZoom = (nextZoom) => {
+    const applyZoom = React.useCallback((nextZoom) => {
         const clampedZoom = Math.max(IMAGE_ZOOM_MIN, Math.min(IMAGE_ZOOM_MAX, nextZoom));
         setZoom(clampedZoom);
-        setOffset((current) => clampOffset(current, clampedZoom));
-    };
+        setOffset((current) => {
+            const stage = stageRef.current?.getBoundingClientRect();
+            if (!stage || clampedZoom <= IMAGE_ZOOM_FIT) return { x: 0, y: 0 };
+            const maxX = stage.width * (clampedZoom - 1) / 2;
+            const maxY = stage.height * (clampedZoom - 1) / 2;
+            return {
+                x: Math.max(-maxX, Math.min(maxX, current.x)),
+                y: Math.max(-maxY, Math.min(maxY, current.y))
+            };
+        });
+    }, []);
+
+    useEffect(() => {
+        const stage = stageRef.current;
+        if (!stage) return undefined;
+        const handleWheel = (event) => {
+            event.preventDefault();
+            setZoom((currentZoom) => {
+                const nextZoom = Math.max(IMAGE_ZOOM_MIN, Math.min(IMAGE_ZOOM_MAX, currentZoom + (event.deltaY < 0 ? 0.25 : -0.25)));
+                setOffset((currentOffset) => {
+                    const rect = stage.getBoundingClientRect();
+                    if (!rect || nextZoom <= IMAGE_ZOOM_FIT) return { x: 0, y: 0 };
+                    const maxX = rect.width * (nextZoom - 1) / 2;
+                    const maxY = rect.height * (nextZoom - 1) / 2;
+                    return {
+                        x: Math.max(-maxX, Math.min(maxX, currentOffset.x)),
+                        y: Math.max(-maxY, Math.min(maxY, currentOffset.y))
+                    };
+                });
+                return nextZoom;
+            });
+        };
+        stage.addEventListener('wheel', handleWheel, { passive: false });
+        return () => stage.removeEventListener('wheel', handleWheel);
+    }, []);
 
     const handlePointerDown = (event) => {
         if (zoom <= IMAGE_ZOOM_FIT) return;
@@ -87,10 +121,6 @@ const ImageLightbox = ({ image, onClose }) => {
             <div
                 ref={stageRef}
                 className={`chat-image-lightbox__stage ${zoom > IMAGE_ZOOM_FIT ? 'is-zoomed' : ''}`}
-                onWheel={(event) => {
-                    event.preventDefault();
-                    applyZoom(zoom + (event.deltaY < 0 ? 0.25 : -0.25));
-                }}
                 onDoubleClick={() => applyZoom(zoom > IMAGE_ZOOM_FIT ? IMAGE_ZOOM_FIT : 2)}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
@@ -98,7 +128,7 @@ const ImageLightbox = ({ image, onClose }) => {
                 onPointerCancel={stopDragging}
             >
                 <img
-                    src={image.dataUrl}
+                    src={resolveApiAssetUrl(image.dataUrl)}
                     alt={image.name || '聊天图片预览'}
                     draggable={false}
                     style={{

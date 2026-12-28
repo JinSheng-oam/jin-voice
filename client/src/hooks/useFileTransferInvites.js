@@ -96,7 +96,8 @@ export const useFileTransferInvites = ({
     }, [connectedPeer, outgoingFileTransfer?.status, sendFile]);
 
     useEffect(() => {
-        if (outgoingFileTransfer?.status !== 'waiting') return undefined;
+        if (outgoingFileTransfer?.status !== 'waiting' && outgoingFileTransfer?.status !== 'connecting') return undefined;
+        const timeoutMs = outgoingFileTransfer.status === 'connecting' ? 20_000 : INVITE_TIMEOUT_MS;
         const timer = setTimeout(() => {
             if (outgoingFileRef.current?.requestId !== outgoingFileTransfer.requestId) return;
             outgoingFileRef.current = null;
@@ -105,7 +106,7 @@ export const useFileTransferInvites = ({
                     ? { ...current, status: 'timeout' }
                     : current
             ));
-        }, INVITE_TIMEOUT_MS);
+        }, timeoutMs);
         return () => clearTimeout(timer);
     }, [outgoingFileTransfer]);
 

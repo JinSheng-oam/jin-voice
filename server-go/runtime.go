@@ -28,6 +28,12 @@ func initialize(path string, source fs.FS, dir string) error {
 	if err != nil {
 		return err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(path)
+		}
+	}()
 	if err = f.Close(); err != nil {
 		return err
 	}
@@ -71,7 +77,11 @@ func initialize(path string, source fs.FS, dir string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	committed = true
+	return nil
 }
 
 func checkHTTP(addr string) error {

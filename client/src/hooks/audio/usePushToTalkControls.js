@@ -30,9 +30,15 @@ export const usePushToTalkControls = ({
 
         let removeDesktopListener = () => {};
         if (isDesktopPushToTalk) {
-            desktopApi.setPushToTalkAccelerator?.(pushToTalkKeyRef.current).catch((error) => {
-                console.warn('[Desktop] Failed to register push-to-talk accelerator:', error);
-            });
+            Promise.resolve(desktopApi.setPushToTalkAccelerator?.(pushToTalkKeyRef.current))
+                .then((result) => {
+                    if (result && result.ok === false && !result.cancelled) {
+                        console.warn('[Desktop] Push-to-talk accelerator unavailable:', result.error || result);
+                    }
+                })
+                .catch((error) => {
+                    console.warn('[Desktop] Failed to register push-to-talk accelerator:', error);
+                });
             removeDesktopListener = desktopApi.onPushToTalkChange?.((pressed) => {
                 syncPushToTalk(Boolean(pressed));
             }) || (() => {});

@@ -20,6 +20,7 @@ import useRoomStore from '../stores/useRoomStore';
 import { useShallow } from 'zustand/react/shallow';
 import { showAlert } from '../stores/useDialogStore';
 import { prepareChatImage } from '../lib/chatImage';
+import { resolveApiAssetUrl } from '../lib/connectionConfig';
 import ImageLightbox from './ImageLightbox';
 
 const formatFileSize = (bytes) => {
@@ -253,7 +254,7 @@ const Chat = () => {
                                     {msg.image && (
                                         <img
                                             className="chat-message-image"
-                                            src={msg.image.dataUrl}
+                                            src={resolveApiAssetUrl(msg.image.dataUrl)}
                                             alt={msg.image.name || '聊天图片'}
                                             title="双击放大"
                                             tabIndex={0}
@@ -320,7 +321,7 @@ const Chat = () => {
                             type="button"
                             className="chat-composer-action"
                             onClick={() => fileInputRef.current?.click()}
-                            disabled={!canUsePrivate || outgoingFileTransfer?.status === 'waiting' || outgoingFileTransfer?.status === 'connecting'}
+                            disabled={!canUsePrivate || ['waiting', 'connecting', 'sending'].includes(outgoingFileTransfer?.status)}
                             aria-label={`发送文件给 ${privateChatTarget?.name || '成员'}`}
                             title="发送文件"
                         >

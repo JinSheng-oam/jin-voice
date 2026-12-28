@@ -67,7 +67,7 @@ const App = () => {
   const [isEnteringRoom, setIsEnteringRoom] = useState(false);
   const setIsMuted = useAudioStore((state) => state.setIsMuted);
 
-  const { createRoom, joinRoom, leaveRoom, refreshRooms } = useRoomSession({
+  const { createRoom, joinRoom, leaveRoom, refreshRooms, handleRemovedFromRoom } = useRoomSession({
     socket,
     selectedRoomId,
     joinedRoomId,
@@ -88,13 +88,34 @@ const App = () => {
       setIsEnteringRoom(false);
       setMobileTab('channels');
     },
-    onRoomJoinFailed: () => setIsEnteringRoom(false),
+    onRoomJoinFailed: ({ roomId, error } = {}) => {
+      setIsEnteringRoom(false);
+      if (typeof error === 'string' && /密码|password/i.test(error)) {
+        setPendingEntry((current) => (
+          current && current.roomId === roomId
+            ? {
+                ...current,
+                options: { ...current.options, password: '' },
+                requiresPassword: true,
+                passwordError: error
+              }
+            : current
+        ));
+      }
+    },
     onRoomDeleted: () => {
       setMobileTab('servers');
     },
     onInviteRoom: (roomId) => {
       const room = useRoomStore.getState().rooms.find((candidate) => candidate.roomId === roomId);
-      setPendingEntry({ kind: 'join', roomId, roomName: room?.name || '邀请房间', options: {} });
+      setPendingEntry({
+        kind: 'join',
+        roomId,
+        roomName: room?.name || '邀请房间',
+        options: {},
+        requiresPassword: Boolean(room?.isPrivate),
+        passwordError: ''
+      });
     }
   });
 
@@ -121,9 +142,8 @@ const App = () => {
     const onRoomLockChanged = ({ roomId, isLocked } = {}) => updateRoomLock(roomId, isLocked);
     const onRemovedFromRoom = ({ roomId } = {}) => {
       if (roomId !== selectedRoomId) return;
-      clearSelectedRoom();
-      clearMessages();
-      clearPrivateMessages();
+      handleRemovedFromRoom(roomId);
+      setPendingEntry(null);
       setMobileTab('servers');
     };
     socket.on('roomLockChanged', onRoomLockChanged);
@@ -132,7 +152,7 @@ const App = () => {
       socket.off('roomLockChanged', onRoomLockChanged);
       socket.off('removedFromRoom', onRemovedFromRoom);
     };
-  }, [clearMessages, clearPrivateMessages, clearSelectedRoom, selectedRoomId, socket, updateRoomLock]);
+  }, [handleRemovedFromRoom, selectedRoomId, socket, updateRoomLock]);
 
   const handleCreateRoom = () => {
     setShowCreateModal(true);
@@ -210,7 +230,9 @@ const App = () => {
       kind: 'join',
       roomId,
       roomName: room?.name || '语音房间',
-      options
+      options,
+      requiresPassword: Boolean(room?.isPrivate && !options.password),
+      passwordError: ''
     });
   };
 
@@ -267,7 +289,7 @@ const App = () => {
     });
   };
 
-  const handleConfirmEntry = async ({ joinMuted }) => {
+  const handleConfirmEntry = async ({ joinMuted, password }) => {
     if (!pendingEntry || isEnteringRoom) return;
     void unlockRemoteAudio?.({ createContext: true });
     setIsMuted(Boolean(joinMuted));
@@ -277,7 +299,8 @@ const App = () => {
       if (pendingEntry.kind === 'create') {
         await createRoom(pendingEntry.payload);
       } else {
-        const didStart = joinRoom(pendingEntry.roomId, pendingEntry.options);
+        const nextOptions = password ? { ...pendingEntry.options, password } : pendingEntry.options;
+        const didStart = joinRoom(pendingEntry.roomId, nextOptions);
         if (!didStart) throw new Error('当前连接不可用，请稍后重试。');
       }
     } catch (error) {
@@ -301,8 +324,15 @@ const App = () => {
   };
 
   const handleLogout = async () => {
-    await logout();
-    setMobileTab('servers');
+    try {
+      await logout();
+      setMobileTab('servers');
+    } catch (error) {
+      await showAlert({
+        title: '退出登录失败',
+        message: error?.message || '请稍后重试。'
+      });
+    }
   };
 
   if (isLoading) {
@@ -460,6 +490,8 @@ const App = () => {
           roomName={pendingEntry.roomName}
           actionLabel={pendingEntry.kind === 'create' ? '创建并加入' : '加入房间'}
           isSubmitting={isEnteringRoom}
+          requiresPassword={Boolean(pendingEntry.requiresPassword)}
+          passwordError={pendingEntry.passwordError || ''}
           onCancel={handleCancelEntry}
           onConfirm={handleConfirmEntry}
         />

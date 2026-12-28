@@ -4,10 +4,15 @@ export class GoSocket {
     listeners = new Map();
     sources = new Set();
     connected = false;
+    meId = '';
     joins = new Map();
     pending = new Map();
     sequence = 0;
     retry = 0;
+
+    get active() {
+        return Boolean(this.ws);
+    }
 
     constructor(origin, guestId) {
         this.guestId = guestId;
@@ -36,7 +41,8 @@ export class GoSocket {
     }
 
     emit(event, data, callback) {
-        if (!this.connected) {
+        const wsReady = this.ws && (typeof this.ws.readyState !== 'number' || this.ws.readyState === WebSocket.OPEN);
+        if (!this.connected || !wsReady) {
             callback?.({ error: '连接已断开' });
             return;
         }
@@ -51,7 +57,13 @@ export class GoSocket {
             const timer = setTimeout(() => this.finish(ack, { error: '操作超时' }), 10000);
             this.pending.set(ack, { timer, callback });
         }
-        this.ws.send(JSON.stringify({ event, data, joinId, ack }));
+        try {
+            this.ws.send(JSON.stringify({ event, data, joinId, ack }));
+        } catch (error) {
+            if (joinId !== undefined) this.joins.delete(joinId);
+            if (ack !== undefined) this.finish(ack, { error: error?.message || '发送失败' });
+            else callback?.({ error: error?.message || '发送失败' });
+        }
     }
 
     finish(id, response) {
@@ -63,6 +75,7 @@ export class GoSocket {
     }
 
     receive({ event, data }) {
+        if (event === 'me') this.meId = data || '';
         if (event === 'ack') return this.finish(data.id, data);
         if (event === 'removedFromRoom' || event === 'roomDeleted') {
             this.room = null;
@@ -124,9 +137,13 @@ export class GoSocket {
         this.ws = null;
         ws?.close();
         this.sources.clear();
-        this.joins.clear();
+        for (const [id, cb] of this.joins.entries()) {
+            this.joins.delete(id);
+            cb?.({ error: '连接已断开' });
+        }
         for (const id of this.pending.keys()) this.finish(id, { error: '连接已断开' });
         this.room = null;
+        this.meId = '';
         const wasConnected = this.connected;
         this.connected = false;
         if (wasConnected) this.notify('disconnect');

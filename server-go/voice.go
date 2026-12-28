@@ -19,12 +19,32 @@ type voiceLink struct {
 	track *webrtc.TrackLocalStaticRTP
 }
 
+func opusMediaEngine() (*webrtc.MediaEngine, error) {
+	var m webrtc.MediaEngine
+	if err := m.RegisterCodec(webrtc.RTPCodecParameters{
+		RTPCodecCapability: webrtc.RTPCodecCapability{
+			MimeType:    webrtc.MimeTypeOpus,
+			ClockRate:   48000,
+			Channels:    2,
+			SDPFmtpLine: "minptime=10;useinbandfec=1",
+		},
+		PayloadType: 111,
+	}, webrtc.RTPCodecTypeAudio); err != nil {
+		return nil, err
+	}
+	return &m, nil
+}
+
 func localRTC() *webrtc.API {
 	var settings webrtc.SettingEngine
 	settings.SetIncludeLoopbackCandidate(true)
 	settings.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
-	return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	media, err := opusMediaEngine()
+	if err != nil {
+		return webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	}
+	return webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithSettingEngine(settings))
 }
 
 func (v *voiceLink) close() {
@@ -98,12 +118,32 @@ func (h *hub) offer(ctx context.Context, p *peer, cmd command) error {
 			link.close()
 		}
 	}()
+	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
+		if state != webrtc.PeerConnectionStateFailed && state != webrtc.PeerConnectionStateClosed {
+			return
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if p.voice[d.SourceID] == link {
+			h.removeLink(p, d.SourceID)
+			if state == webrtc.PeerConnectionStateFailed {
+				p.send("voiceError", map[string]string{"requestId": d.RequestID, "message": "Connection failed."})
+			}
+		}
+	})
 	if sending {
 		link.track, err = webrtc.NewTrackLocalStaticRTP(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, "audio", p.id)
 		if err != nil {
 			return err
 		}
-		pc.OnTrack(func(remote *webrtc.TrackRemote, _ *webrtc.RTPReceiver) {
+		pc.OnTrack(func(remote *webrtc.TrackRemote, receiver *webrtc.RTPReceiver) {
+			go func() {
+				for {
+					if _, _, err := receiver.ReadRTCP(); err != nil {
+						return
+					}
+				}
+			}()
 			if !strings.EqualFold(remote.Codec().MimeType, webrtc.MimeTypeOpus) {
 				return
 			}
@@ -113,8 +153,16 @@ func (h *hub) offer(ctx context.Context, p *peer, cmd command) error {
 					if !errors.Is(err, io.EOF) {
 						slog.Debug("read voice", "error", err)
 					}
+					h.mu.Lock()
+					if p.voice[p.id] == link {
+						h.removeLink(p, p.id)
+					}
+					h.mu.Unlock()
 					return
 				}
+				pkt.Header.Extension = false
+				pkt.Header.ExtensionProfile = 0
+				pkt.Header.Extensions = nil
 				if err := link.track.WriteRTP(pkt); err != nil {
 					slog.Debug("forward voice", "error", err)
 				}
@@ -162,17 +210,6 @@ func (h *hub) offer(ctx context.Context, p *peer, cmd command) error {
 	h.removeLink(p, d.SourceID)
 	p.voice[d.SourceID] = link
 	installed = true
-	pc.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
-		if state != webrtc.PeerConnectionStateFailed {
-			return
-		}
-		h.mu.Lock()
-		defer h.mu.Unlock()
-		if p.voice[d.SourceID] == link {
-			h.removeLink(p, d.SourceID)
-			p.send("voiceError", map[string]string{"requestId": d.RequestID, "message": "Connection failed."})
-		}
-	})
 	p.send("voiceAnswer", map[string]string{"requestId": d.RequestID, "sourceId": d.SourceID, "sdp": pc.LocalDescription().SDP})
 	if sending {
 		for q := range h.peers {

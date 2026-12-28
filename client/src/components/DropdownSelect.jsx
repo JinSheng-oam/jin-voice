@@ -10,6 +10,7 @@ const DropdownSelect = ({ value, onChange, options, className, style, placeholde
     const selectedOption = options.find(opt => opt.value === value) || options[0];
 
     useEffect(() => {
+        if (!isOpen) return undefined;
         const handleClickOutside = (e) => {
             if (containerRef.current) {
                 const isOutside = e.composedPath 
@@ -22,17 +23,18 @@ const DropdownSelect = ({ value, onChange, options, className, style, placeholde
         };
         const handleEscape = (event) => {
             if (event.key === 'Escape') {
+                event.stopPropagation();
                 setIsOpen(false);
                 triggerRef.current?.focus();
             }
         };
         document.addEventListener('mousedown', handleClickOutside);
-        document.addEventListener('keydown', handleEscape);
+        document.addEventListener('keydown', handleEscape, true);
         return () => {
             document.removeEventListener('mousedown', handleClickOutside);
-            document.removeEventListener('keydown', handleEscape);
+            document.removeEventListener('keydown', handleEscape, true);
         };
-    }, []);
+    }, [isOpen]);
 
     return (
         <div 

@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -99,5 +103,31 @@ func TestSnapshot(t *testing.T) {
 		if w.Code != tc.status || !strings.Contains(body, tc.fragment) || strings.Contains(body, "secret") || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Cache-Control") != "no-store" {
 			t.Errorf("%s want %d %s got %d %s", tc.path, tc.status, tc.fragment, w.Code, body)
 		}
+	}
+}
+
+func TestTurnIceServersEphemeralHMAC(t *testing.T) {
+	servers := turnIceServers("203.0.113.10", "super-secret-value")
+	if len(servers) != 1 {
+		t.Fatalf("expected 1 server, got %d", len(servers))
+	}
+	username := servers[0]["username"].(string)
+	credential := servers[0]["credential"].(string)
+	expStr, tag, ok := strings.Cut(username, ":")
+	if !ok || tag == "" {
+		t.Fatalf("invalid username format: %q", username)
+	}
+	exp, err := strconv.ParseInt(expStr, 10, 64)
+	if err != nil || exp <= time.Now().Unix() || exp > time.Now().Add(turnCredentialTTL+time.Minute).Unix() {
+		t.Fatalf("unexpected expiry %q (%v)", expStr, err)
+	}
+	mac := hmac.New(sha1.New, []byte("super-secret-value"))
+	mac.Write([]byte(username))
+	want := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	if credential != want {
+		t.Fatalf("credential mismatch: got %q want %q", credential, want)
+	}
+	if len(turnIceServers("203.0.113.10", "")) != 0 {
+		t.Fatal("empty secret must not emit TURN credentials")
 	}
 }

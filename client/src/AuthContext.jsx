@@ -217,6 +217,7 @@ export const AuthProvider = ({ children }) => {
                     pending={pending}
                     error={error}
                     onClose={closeAuthModal}
+                    onClearError={() => setError('')}
                     onLogin={login}
                     onRegister={register}
                 />

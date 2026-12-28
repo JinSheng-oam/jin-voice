@@ -70,6 +70,7 @@ export const useLocalAudioPipeline = ({
     const currentInputDeviceIdRef = useRef('');
     const appliedInputSignatureRef = useRef('');
     const initialAudioSetupInFlightRef = useRef(false);
+    const streamBuildVersionRef = useRef(0);
     const audioSessionActiveRef = useRef(audioSessionActive);
 
     const { audioProcessingRuntimeRef, audioProcessingStatus, updateAudioProcessingStatus } =
@@ -221,7 +222,7 @@ export const useLocalAudioPipeline = ({
     const applyActiveStream = useCallback((nextStream, signature, fallbackDeviceId = '') => {
         // `stream` is the outgoing stream that feeds WebRTC/SFU.
         // Monitoring and ear-return must not use it as their source of truth.
-        syncStreamMuteState(nextStream, isMuted);
+        syncStreamMuteState(nextStream, isMutedRef.current);
         attachPreviewStream(nextStream);
         replacePeerAudioTrack(nextStream);
         activeOutgoingStreamRef.current = nextStream;
@@ -237,7 +238,7 @@ export const useLocalAudioPipeline = ({
             }
             return nextStream;
         });
-    }, [attachPreviewStream, isMuted, replacePeerAudioTrack, setStream, syncStreamMuteState]);
+    }, [attachPreviewStream, isMutedRef, replacePeerAudioTrack, setStream, syncStreamMuteState]);
 
     const applyInitialAudioStream = useEffectEvent(async (
         initialStream,
@@ -272,7 +273,8 @@ export const useLocalAudioPipeline = ({
         requestInputStream,
         buildOutgoingStream,
         applyActiveStream,
-        updateAudioProcessingStatus
+        updateAudioProcessingStatus,
+        streamBuildVersionRef
     });
 
     const syncVoiceActivationState = useCallback((volume, activeStream) => {
@@ -515,7 +517,7 @@ export const useLocalAudioPipeline = ({
     useMicrophoneSwitch({
         active: audioSessionActive, selectedAudioInput, audioProcessingMode, microphoneEnhancementEnabled, stream,
         initialSetupInFlightRef: initialAudioSetupInFlightRef, currentInputDeviceIdRef,
-        appliedInputSignatureRef, requestInputStream, buildOutgoingStream, applyActiveStream
+        appliedInputSignatureRef, streamBuildVersionRef, requestInputStream, buildOutgoingStream, applyActiveStream
     });
 
     useStreamVolumeMonitoring({

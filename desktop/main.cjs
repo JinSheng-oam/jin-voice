@@ -41,9 +41,10 @@ const isTrustedRendererUrl = (value) => {
 const codeToGlobalKeyName = (code = 'Space') => {
     if (typeof code !== 'string' || !code.trim()) return '';
     if (code === 'Space') return 'SPACE';
-    if (code.startsWith('Key')) return code.slice(3).toUpperCase();
-    if (code.startsWith('Digit')) return code.slice(5);
-    if (code.startsWith('Numpad')) return `NUMPAD ${code.slice(6)}`;
+    if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+    if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+    if (/^Numpad[0-9]$/.test(code)) return `NUMPAD ${code.slice(6)}`;
+    if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
 
     const aliases = {
         ControlLeft: 'LEFT CTRL',
@@ -58,10 +59,22 @@ const codeToGlobalKeyName = (code = 'Space') => {
         Enter: 'RETURN',
         Backspace: 'BACKSPACE',
         Tab: 'TAB',
+        CapsLock: 'CAPS LOCK',
+        Insert: 'INS',
+        Delete: 'DELETE',
+        Home: 'HOME',
+        End: 'END',
+        PageUp: 'PAGE UP',
+        PageDown: 'PAGE DOWN',
         ArrowUp: 'UP ARROW',
         ArrowDown: 'DOWN ARROW',
         ArrowLeft: 'LEFT ARROW',
         ArrowRight: 'RIGHT ARROW',
+        NumpadAdd: 'NUMPAD PLUS',
+        NumpadSubtract: 'NUMPAD MINUS',
+        NumpadMultiply: 'NUMPAD MULTIPLY',
+        NumpadDivide: 'NUMPAD DIVIDE',
+        NumpadDecimal: 'NUMPAD DOT',
         Backquote: '`',
         Minus: '-',
         Equal: '=',
@@ -264,7 +277,7 @@ app.whenReady().then(async () => {
             ok: true,
             platform: process.platform,
             isDev,
-            serverUrl: process.env.JINVOICE_DESKTOP_SERVER_URL || DEFAULT_SERVER_URL,
+            serverUrl: isDev ? developmentRendererUrl : (process.env.JINVOICE_DESKTOP_SERVER_URL || DEFAULT_SERVER_URL),
             mediaPermission: 'granted-by-electron',
             pushToTalk: {
                 accelerator: currentAccelerator,

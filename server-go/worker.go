@@ -24,6 +24,11 @@ func startRTC() (func() error, error) {
 	settings.SetICEUDPMux(mux)
 	settings.SetLite(true)
 	settings.SetNAT1To1IPs([]string{ip.String()}, webrtc.ICECandidateTypeHost)
-	publicRTC = webrtc.NewAPI(webrtc.WithSettingEngine(settings))
+	media, err := opusMediaEngine()
+	if err != nil {
+		_ = mux.Close()
+		return nil, err
+	}
+	publicRTC = webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithSettingEngine(settings))
 	return mux.Close, nil
 }

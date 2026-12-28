@@ -2,7 +2,11 @@ import { create } from 'zustand';
 
 let dialogId = 0;
 
-const createDialog = (set, options) => new Promise((resolve) => {
+const createDialog = (set, get, options) => new Promise((resolve) => {
+    const previous = get().dialog;
+    if (previous) {
+        previous.resolve(previous.type === 'alert' ? true : null);
+    }
     const id = ++dialogId;
     set({
         dialog: {
@@ -14,6 +18,9 @@ const createDialog = (set, options) => new Promise((resolve) => {
             cancelText: options.cancelText || '取消',
             defaultValue: options.defaultValue || '',
             placeholder: options.placeholder || '',
+            inputLabel: options.inputLabel || '',
+            eyebrow: options.eyebrow || '',
+            maxLength: options.maxLength,
             danger: Boolean(options.danger),
             resolve
         }
@@ -22,16 +29,16 @@ const createDialog = (set, options) => new Promise((resolve) => {
 
 const useDialogStore = create((set, get) => ({
     dialog: null,
-    alert: (options) => createDialog(set, {
+    alert: (options) => createDialog(set, get, {
         type: 'alert',
         confirmText: '知道了',
         ...options
     }),
-    confirm: (options) => createDialog(set, {
+    confirm: (options) => createDialog(set, get, {
         type: 'confirm',
         ...options
     }),
-    prompt: (options) => createDialog(set, {
+    prompt: (options) => createDialog(set, get, {
         type: 'prompt',
         ...options
     }),

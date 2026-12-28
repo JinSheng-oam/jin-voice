@@ -89,6 +89,12 @@ export const useAudioLevelMonitor = ({ setMicVolume, syncVoiceActivationState })
 
                 const analyserInputStream = inputStream.clone();
                 const voiceAnalyserInputStream = outputStream.clone();
+                analyserInputStream.getAudioTracks().forEach((track) => {
+                    track.enabled = true;
+                });
+                voiceAnalyserInputStream.getAudioTracks().forEach((track) => {
+                    track.enabled = true;
+                });
 
                 if (setupVersion !== monitoringSetupVersionRef.current) {
                     stopStreamTracks(analyserInputStream);

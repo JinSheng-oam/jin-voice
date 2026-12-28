@@ -29,18 +29,28 @@ function (server) {
         },
         setPushToTalkAccelerator(code) {
             stop();
+            const normalized = typeof code === 'string' ? code.trim() : '';
+            if (!normalized) {
+                state = { accelerator: '', listenerActive: false, listenerReady: false, pressed: false,
+                    lastError: '全局按键不能为空' };
+                return Promise.reject(new Error(state.lastError));
+            }
             return new Promise((resolve, reject) => {
-                const timer = setTimeout(() => pending?.(false), 3000);
+                const timer = setTimeout(() => {
+                    id = (id + 1) >>> 0;
+                    send('jinvoice:' + id + ':');
+                    pending?.(false);
+                }, 3000);
                 pending = ok => {
                     clearTimeout(timer);
                     pending = null;
                     if (ok === null) return resolve({ ok: false, cancelled: true });
-                    state = { accelerator: code, listenerActive: ok, listenerReady: ok, pressed: false,
+                    state = { accelerator: normalized, listenerActive: ok, listenerReady: ok, pressed: false,
                         lastError: ok ? null : '全局按键不可用，请重新选择' };
-                    if (ok) resolve({ ok, accelerator: code });
+                    if (ok) resolve({ ok, accelerator: normalized });
                     else reject(new Error(state.lastError));
                 };
-                send('jinvoice:' + id + ':' + code);
+                send('jinvoice:' + id + ':' + normalized);
             });
         },
         getPushToTalkAccelerator: async () => ({ ok: true, accelerator: state.accelerator }),

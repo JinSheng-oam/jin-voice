@@ -1,3 +1,11 @@
+const createLinkId = () => globalThis.crypto?.randomUUID?.() ||
+    `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+
+const hasTurnServer = (iceServers = []) => iceServers.some((server) => {
+    const urls = Array.isArray(server?.urls) ? server.urls : [server?.urls];
+    return urls.some((url) => /^turns?:/i.test(String(url || '').trim()));
+});
+
 export class GoVoiceClient {
     links = new Map();
 
@@ -40,9 +48,12 @@ export class GoVoiceClient {
     fail(source, link, error) {
         if (this.links.get(source) !== link) return;
         this.closeLink(source);
-        if (this.socket.goRoom === this.room) this.socket.emit('goVoiceFailed', { roomId: this.room });
-        if (source !== this.me) this.onSubscriptionError?.(source, error);
-        this.onTransportFailure?.(source === this.me ? '发送' : '接收');
+        if (source === this.me) {
+            if (this.socket.goRoom === this.room) this.socket.emit('goVoiceFailed', { roomId: this.room });
+            this.onTransportFailure?.('发送');
+        } else {
+            this.onSubscriptionError?.(source, error);
+        }
     }
 
     closeLink = source => {
@@ -63,7 +74,8 @@ export class GoVoiceClient {
 
     async negotiate(source, track) {
         const pc = new RTCPeerConnection({ iceServers: this.iceServers });
-        const link = { id: crypto.randomUUID(), pc };
+        const link = { id: createLinkId(), pc };
+        const turnConfigured = hasTurnServer(this.iceServers);
         this.links.set(source, link);
         link.timer = setTimeout(() => this.fail(source, link, new Error('语音协商超时')), 10000);
         pc.onconnectionstatechange = () => {
@@ -82,6 +94,7 @@ export class GoVoiceClient {
             await pc.setLocalDescription(await pc.createOffer());
             let sent = false;
             let hasCandidate = false;
+            let hasRelayCandidate = false;
             const send = (force = false) => {
                 if (sent || this.links.get(source) !== link) return;
                 if (!force && pc.iceGatheringState !== 'complete') return;
@@ -103,12 +116,20 @@ export class GoVoiceClient {
             pc.onicecandidate = (event) => {
                 if (!event.candidate) {
                     send(true);
-                } else if (!hasCandidate) {
+                    return;
+                }
+                const candidateText = String(event.candidate.candidate || '');
+                if (turnConfigured && !hasRelayCandidate && /\btyp\s+relay\b/i.test(candidateText)) {
+                    hasRelayCandidate = true;
+                    scheduleSend(250);
+                    return;
+                }
+                if (!hasCandidate) {
                     hasCandidate = true;
-                    scheduleSend(600);
+                    scheduleSend(turnConfigured ? 2500 : 600);
                 }
             };
-            scheduleSend(1500);
+            scheduleSend(turnConfigured ? 3500 : 1500);
             send(false);
         } catch (error) {
             this.fail(source, link, error);

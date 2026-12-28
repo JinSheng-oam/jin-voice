@@ -410,10 +410,30 @@ export const useRoomSession = ({
         updateRoomUser
     ]);
 
+    const handleRemovedFromRoom = useCallback((roomId) => {
+        if (roomId) {
+            roomPasswordsRef.current.delete(roomId);
+        }
+        if (pendingJoinRef.current?.roomId === roomId) {
+            pendingJoinRef.current = null;
+        }
+        if (lastJoinedRoomRef.current?.roomId === roomId) {
+            lastJoinedRoomRef.current = null;
+        }
+        if (selectedRoomIdRef.current === roomId) {
+            selectedRoomIdRef.current = null;
+            clearSelectedRoom();
+            clearMessages();
+            clearPrivateMessages?.();
+            syncUrlRoomId(null);
+        }
+    }, [clearMessages, clearPrivateMessages, clearSelectedRoom]);
+
     return {
         createRoom,
         joinRoom,
         leaveRoom,
-        refreshRooms
+        refreshRooms,
+        handleRemovedFromRoom
     };
 };

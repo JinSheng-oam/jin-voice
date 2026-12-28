@@ -62,7 +62,7 @@ const AppDialog = () => {
                     </div>
                     <div className="app-dialog__copy">
                         <span className="app-dialog__eyebrow">
-                            {dialog.danger ? '高风险操作' : isPrompt ? '房间设置' : '系统提示'}
+                            {dialog.eyebrow || (dialog.danger ? '高风险操作' : isPrompt ? '输入内容' : '系统提示')}
                         </span>
                         <h3 id="app-dialog-title">{dialog.title}</h3>
                         {dialog.message && <p>{dialog.message}</p>}
@@ -80,14 +80,16 @@ const AppDialog = () => {
                 {isPrompt && (
                     <div className="app-dialog__body">
                         <label className="modal-field" htmlFor="app-dialog-input">
-                            <span>新的房间名称</span>
+                            <span>{dialog.inputLabel || dialog.title || '输入内容'}</span>
                         </label>
                         <input
+                            key={dialog.id}
                             ref={inputRef}
                             id="app-dialog-input"
                             className="input app-dialog__input"
                             defaultValue={dialog.defaultValue}
                             placeholder={dialog.placeholder}
+                            maxLength={dialog.maxLength || 120}
                             autoFocus
                             onKeyDown={(event) => {
                                 if (event.key === 'Enter') {

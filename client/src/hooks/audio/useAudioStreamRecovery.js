@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { recordClientMetric } from '../../lib/telemetry';
-import { buildInputSignature } from './audioPipelineUtils';
+import { buildInputSignature, stopStreamTracks } from './audioPipelineUtils';
 
 const STREAM_RECOVERY_MIN_INTERVAL_MS = 1500;
 const STREAM_RECOVERY_MAX_BACKOFF_MS = 10000;
@@ -14,7 +14,8 @@ export const useAudioStreamRecovery = ({
     requestInputStream,
     buildOutgoingStream,
     applyActiveStream,
-    updateAudioProcessingStatus
+    updateAudioProcessingStatus,
+    streamBuildVersionRef
 }) => {
     const mutedTrackRecoveryTimerRef = useRef(null);
     const streamRecoveryInFlightRef = useRef(false);
@@ -45,6 +46,8 @@ export const useAudioStreamRecovery = ({
         }
 
         streamRecoveryInFlightRef.current = true;
+        const buildVersion = streamBuildVersionRef ? ++streamBuildVersionRef.current : 0;
+        const isCurrentBuild = () => audioSessionActiveRef.current && (!streamBuildVersionRef || streamBuildVersionRef.current === buildVersion);
         updateAudioProcessingStatus({ status: 'recovering' });
         streamRecoveryMetaRef.current = {
             ...recoveryMeta,
@@ -62,8 +65,16 @@ export const useAudioStreamRecovery = ({
                 microphoneEnhancementEnabled
             });
             const freshInputStream = await requestInputStream(fallbackDeviceId);
-            const outgoingStream = await buildOutgoingStream(freshInputStream, () => audioSessionActiveRef.current);
-            if (!outgoingStream) return;
+            if (!isCurrentBuild()) {
+                stopStreamTracks(freshInputStream);
+                return;
+            }
+            const outgoingStream = await buildOutgoingStream(freshInputStream, isCurrentBuild);
+            if (!isCurrentBuild() || !outgoingStream) {
+                if (outgoingStream && outgoingStream !== freshInputStream) stopStreamTracks(outgoingStream);
+                stopStreamTracks(freshInputStream);
+                return;
+            }
             applyActiveStream(outgoingStream, nextSignature, fallbackDeviceId);
             const succeededAt = performance.now();
             recordClientMetric('audio_recovery_succeeded', succeededAt - now);
@@ -109,6 +120,7 @@ export const useAudioStreamRecovery = ({
         microphoneEnhancementEnabled,
         requestInputStream,
         selectedAudioInputRef,
+        streamBuildVersionRef,
         updateAudioProcessingStatus
     ]);
 

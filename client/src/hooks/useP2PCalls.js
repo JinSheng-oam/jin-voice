@@ -21,10 +21,10 @@ export const useP2PCalls = ({
     const statsTimeoutRef = useRef(null);
     const pendingTargetRef = useRef(null);
 
-    const cleanupPeerSession = useCallback(() => {
+    const cleanupPeerSession = useCallback((options) => {
         fileSendCleanupRef.current?.();
         fileSendCleanupRef.current = null;
-        resetFileTransferState?.();
+        resetFileTransferState?.(options);
     }, [fileSendCleanupRef, resetFileTransferState]);
 
     const clearConnectTimeout = useCallback(() => {
@@ -70,9 +70,9 @@ export const useP2PCalls = ({
         });
     }, [connectionRef]);
 
-    const resetConnectionState = useCallback(() => {
+    const resetConnectionState = useCallback((options) => {
         clearConnectTimeout();
-        cleanupPeerSession();
+        cleanupPeerSession(options);
         destroyCurrentPeer();
         pendingTargetRef.current = null;
         setConnectingPeerId(null);
@@ -100,14 +100,17 @@ export const useP2PCalls = ({
             },
             onData: handleDataReceived,
             onError: (error) => {
+                if (connectionRef.current !== peer) return;
                 console.error('[P2P] Data channel error:', error);
                 setConnectionError(`连接失败: ${error.message}`);
                 resetConnectionState();
             },
             onClose: () => {
+                if (connectionRef.current !== peer) return;
                 resetConnectionState();
             },
             onConnect: () => {
+                if (connectionRef.current !== peer) return;
                 clearConnectTimeout();
                 setConnectedPeer(targetPeerId);
                 setConnectingPeerId(null);
@@ -171,7 +174,7 @@ export const useP2PCalls = ({
                 return;
             }
 
-            resetConnectionState();
+            resetConnectionState({ preserveAcceptedFrom: from });
             buildPeer({
                 initiator: false,
                 targetPeerId: from,

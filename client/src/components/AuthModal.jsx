@@ -16,6 +16,7 @@ const AuthModal = ({
     pending = false,
     error = '',
     onClose,
+    onClearError,
     onLogin,
     onRegister
 }) => {
@@ -40,20 +41,35 @@ const AuthModal = ({
 
     const submit = async (event) => {
         event.preventDefault();
+        if (pending) return;
 
-        if (activeMode === 'login') {
-            await onLogin?.({ email, password });
-            return;
+        try {
+            if (activeMode === 'login') {
+                await onLogin?.({ email, password });
+                return;
+            }
+
+            await onRegister?.({ email, password, displayName });
+        } catch {
+            // Error state is managed and displayed inline by AuthContext.
         }
+    };
 
-        await onRegister?.({ email, password, displayName });
+    const handleClose = () => {
+        if (!pending) onClose?.();
+    };
+
+    const switchMode = (nextMode) => {
+        if (pending || activeMode === nextMode) return;
+        setActiveMode(nextMode);
+        onClearError?.();
     };
 
     return createPortal(
         <div
             className="modal-overlay auth-modal-overlay"
             role="presentation"
-            onClick={onClose}
+            onClick={handleClose}
         >
             <div
                 className="auth-dialog"
@@ -77,7 +93,8 @@ const AuthModal = ({
                     <button
                         type="button"
                         className="btn btn-ghost btn-icon"
-                        onClick={onClose}
+                        onClick={handleClose}
+                        disabled={pending}
                         aria-label="关闭登录窗口"
                     >
                         <FiX size={18} />
@@ -90,7 +107,8 @@ const AuthModal = ({
                         role="tab"
                         aria-selected={activeMode === 'login'}
                         className={activeMode === 'login' ? 'active' : ''}
-                        onClick={() => setActiveMode('login')}
+                        onClick={() => switchMode('login')}
+                        disabled={pending}
                     >
                         登录
                     </button>
@@ -99,7 +117,8 @@ const AuthModal = ({
                         role="tab"
                         aria-selected={activeMode === 'register'}
                         className={activeMode === 'register' ? 'active' : ''}
-                        onClick={() => setActiveMode('register')}
+                        onClick={() => switchMode('register')}
+                        disabled={pending}
                     >
                         注册
                     </button>

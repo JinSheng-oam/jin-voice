@@ -66,6 +66,7 @@ const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeav
     const [isEditingName, setIsEditingName] = useState(false);
     const [editNameValue, setEditNameValue] = useState('');
     const [showSettings, setShowSettings] = useState(false);
+    const isSavingNameRef = useRef(false);
 
     useEffect(() => {
         const closeContextMenu = () => setContextMenu(null);
@@ -119,20 +120,26 @@ const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeav
     }, [me, onNavigateMobile, setPrivateChatTarget]);
 
     const handleSaveName = useCallback(async () => {
+        if (isSavingNameRef.current) return;
         const trimmed = editNameValue.trim();
         if (trimmed && trimmed !== name) {
-            if (user) {
-                try {
-                    await updateProfile({ displayName: trimmed });
-                } catch (error) {
-                    await showAlert({
-                        title: '昵称更新失败',
-                        message: error.message
-                    });
+            isSavingNameRef.current = true;
+            try {
+                if (user) {
+                    try {
+                        await updateProfile({ displayName: trimmed });
+                    } catch (error) {
+                        await showAlert({
+                            title: '昵称更新失败',
+                            message: error.message
+                        });
+                    }
+                } else {
+                    const nextName = updateGuestDisplayName(trimmed);
+                    socket.emit('updateName', { name: nextName });
                 }
-            } else {
-                const nextName = updateGuestDisplayName(trimmed);
-                socket.emit('updateName', { name: nextName });
+            } finally {
+                isSavingNameRef.current = false;
             }
         }
         setIsEditingName(false);
@@ -425,7 +432,15 @@ const ChannelSidebar = ({ roomId, roomName, users = [], onNavigateMobile, onLeav
                                 value={editNameValue}
                                 onChange={(event) => setEditNameValue(event.target.value)}
                                 onBlur={handleSaveName}
-                                onKeyDown={(event) => event.key === 'Enter' && handleSaveName()}
+                                onKeyDown={(event) => {
+                                    if (event.key === 'Enter') {
+                                        event.preventDefault();
+                                        void handleSaveName();
+                                    } else if (event.key === 'Escape') {
+                                        event.preventDefault();
+                                        setIsEditingName(false);
+                                    }
+                                }}
                                 autoFocus
                                 disabled={pending}
                             />

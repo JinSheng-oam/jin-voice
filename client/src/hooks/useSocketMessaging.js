@@ -10,11 +10,22 @@ export const useSocketMessaging = ({
     removeMessage,
     removePrivateMessage
 }) => {
-    const [me, setMe] = useState('');
+    const [me, setMe] = useState(() => socket?.meId || '');
 
     useEffect(() => {
+        let cancelled = false;
+        if (socket?.meId) {
+            Promise.resolve().then(() => {
+                if (!cancelled) setMe(socket.meId);
+            });
+        }
+
         const onMe = (id) => {
             setMe(id);
+        };
+
+        const onDisconnect = () => {
+            setMe('');
         };
 
         const onReceiveMessage = (data) => {
@@ -44,6 +55,7 @@ export const useSocketMessaging = ({
         };
 
         socket.on('me', onMe);
+        socket.on('disconnect', onDisconnect);
         socket.on('receiveMessage', onReceiveMessage);
         socket.on('chatHistory', onChatHistory);
         socket.on('receivePrivateMessage', onReceivePrivateMessage);
@@ -52,7 +64,9 @@ export const useSocketMessaging = ({
         socket.on('connect_error', onConnectError);
 
         return () => {
+            cancelled = true;
             socket.off('me', onMe);
+            socket.off('disconnect', onDisconnect);
             socket.off('receiveMessage', onReceiveMessage);
             socket.off('chatHistory', onChatHistory);
             socket.off('receivePrivateMessage', onReceivePrivateMessage);

@@ -28,9 +28,18 @@ export const usePeerFileTransfer = ({
     const acceptedIncomingFileRef = useRef(null);
     const downloadUrlRef = useRef(null);
 
-    const resetFileTransferState = useCallback(() => {
+    const resetFileTransferState = useCallback(({ preserveAcceptedFrom = null } = {}) => {
         incomingFileRef.current = null;
-        acceptedIncomingFileRef.current = null;
+        const acceptedFile = acceptedIncomingFileRef.current;
+        const shouldPreserveAccepted = Boolean(
+            preserveAcceptedFrom &&
+            acceptedFile &&
+            acceptedFile.from === preserveAcceptedFrom &&
+            acceptedFile.expiresAt >= Date.now()
+        );
+        if (!shouldPreserveAccepted) {
+            acceptedIncomingFileRef.current = null;
+        }
         setTransferProgress(0);
     }, []);
 
@@ -39,6 +48,7 @@ export const usePeerFileTransfer = ({
             name: fileMeta.name,
             size: fileMeta.size,
             mime: fileMeta.mime,
+            from: fileMeta.from || null,
             expiresAt: Date.now() + 30_000
         };
         incomingFileRef.current = null;

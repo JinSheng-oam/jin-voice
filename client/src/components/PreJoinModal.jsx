@@ -10,7 +10,15 @@ import {
 } from '../lib/audioProcessing';
 import { startPreJoinMicCheck } from '../lib/preJoinAudio';
 
-const PreJoinModal = ({ roomName, actionLabel = '加入房间', isSubmitting = false, onCancel, onConfirm }) => {
+const PreJoinModal = ({
+    roomName,
+    actionLabel = '加入房间',
+    isSubmitting = false,
+    requiresPassword = false,
+    passwordError = '',
+    onCancel,
+    onConfirm
+}) => {
     const {
         audioDevices,
         setAudioDevices,
@@ -32,11 +40,14 @@ const PreJoinModal = ({ roomName, actionLabel = '加入房间', isSubmitting = f
     })));
 
     const [joinMuted, setJoinMuted] = useState(true);
+    const [password, setPassword] = useState('');
+    const [localPasswordError, setLocalPasswordError] = useState('');
     const [micState, setMicState] = useState('idle');
     const [micError, setMicError] = useState('');
     const [micLevel, setMicLevel] = useState(0);
     const micCheckControllerRef = useRef(null);
     const micCheckVersionRef = useRef(0);
+    const effectivePasswordError = localPasswordError || passwordError;
 
     const stopMicCheck = useCallback(() => {
         micCheckVersionRef.current += 1;
@@ -73,11 +84,14 @@ const PreJoinModal = ({ roomName, actionLabel = '加入房间', isSubmitting = f
         navigator.mediaDevices?.addEventListener?.('devicechange', refreshDevices);
         return () => {
             navigator.mediaDevices?.removeEventListener?.('devicechange', refreshDevices);
-            micCheckVersionRef.current += 1;
-            micCheckControllerRef.current?.stop();
-            micCheckControllerRef.current = null;
         };
     }, [refreshDevices]);
+
+    useEffect(() => () => {
+        micCheckVersionRef.current += 1;
+        micCheckControllerRef.current?.stop();
+        micCheckControllerRef.current = null;
+    }, []);
 
     useEffect(() => {
         const handleKeyDown = (event) => {
@@ -111,6 +125,7 @@ const PreJoinModal = ({ roomName, actionLabel = '加入房间', isSubmitting = f
             micCheckControllerRef.current = controller;
             if (controller.activeDeviceId) setSelectedAudioInput(controller.activeDeviceId);
             await refreshDevices();
+            if (checkVersion !== micCheckVersionRef.current) return;
             setMicState('ready');
         } catch (error) {
             if (checkVersion !== micCheckVersionRef.current) return;
@@ -124,6 +139,15 @@ const PreJoinModal = ({ roomName, actionLabel = '加入房间', isSubmitting = f
     const handleInputChange = (val) => {
         stopMicCheck();
         setSelectedAudioInput(val);
+    };
+
+    const handleConfirmClick = () => {
+        if (requiresPassword && !password.trim()) {
+            setLocalPasswordError('请输入房间密码。');
+            return;
+        }
+        setLocalPasswordError('');
+        onConfirm?.({ joinMuted, password: requiresPassword ? password.trim() : undefined });
     };
 
     return (
@@ -192,6 +216,34 @@ const PreJoinModal = ({ roomName, actionLabel = '加入房间', isSubmitting = f
                     </div>
                     {micError && <p className="prejoin-error" role="alert">{micError}</p>}
 
+                    {requiresPassword && (
+                        <label className="prejoin-field">
+                            <span>房间密码</span>
+                            <input
+                                type="password"
+                                className="input"
+                                value={password}
+                                onChange={(event) => {
+                                    setPassword(event.target.value);
+                                    if (localPasswordError) setLocalPasswordError('');
+                                }}
+                                onKeyDown={(event) => {
+                                    if (event.key === 'Enter' && !isSubmitting) {
+                                        event.preventDefault();
+                                        handleConfirmClick();
+                                    }
+                                }}
+                                placeholder="输入房间密码"
+                                autoComplete="current-password"
+                                disabled={isSubmitting}
+                                aria-invalid={Boolean(effectivePasswordError)}
+                            />
+                            {effectivePasswordError && (
+                                <small className="prejoin-error" role="alert">{effectivePasswordError}</small>
+                            )}
+                        </label>
+                    )}
+
                     <div className="prejoin-preferences">
                         <label className="prejoin-field prejoin-field--processing">
                             <span>降噪模式</span>
@@ -226,7 +278,7 @@ const PreJoinModal = ({ roomName, actionLabel = '加入房间', isSubmitting = f
 
                 <footer className="prejoin-actions">
                     <button type="button" className="btn btn-secondary" onClick={onCancel} disabled={isSubmitting}>取消</button>
-                    <button type="button" className={`btn btn-primary ${isSubmitting ? 'is-busy' : ''}`} onClick={() => onConfirm?.({ joinMuted })} disabled={isSubmitting} aria-busy={isSubmitting}>
+                    <button type="button" className={`btn btn-primary ${isSubmitting ? 'is-busy' : ''}`} onClick={handleConfirmClick} disabled={isSubmitting || (requiresPassword && !password.trim())} aria-busy={isSubmitting}>
                         {isSubmitting ? '正在进入...' : actionLabel}
                     </button>
                 </footer>

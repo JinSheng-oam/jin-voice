@@ -197,6 +197,22 @@ func mediaDir() string {
 }
 func (h *hub) upload(w http.ResponseWriter, r *http.Request, _ *user) error {
 	const limit = 100 << 20
+	id, err := randomID()
+	if err != nil {
+		return err
+	}
+	name, err := url.PathUnescape(r.Header.Get("X-File-Name"))
+	if err != nil || len(name) > 512 {
+		return clientError("无效文件名")
+	}
+	if name == "" {
+		name = id
+	}
+	mime := strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0])
+	ext := map[string]string{"image/jpeg": "jpg", "image/webp": "webp", "image/avif": "avif", "image/png": "png", "video/webm": "webm", "video/mp4": "mp4", "video/ogg": "ogv"}[mime]
+	if ext == "" {
+		return clientError("不支持的媒体格式")
+	}
 	dir := mediaDir()
 	if err := os.MkdirAll(dir, 0750); err != nil {
 		return err
@@ -213,22 +229,6 @@ func (h *hub) upload(w http.ResponseWriter, r *http.Request, _ *user) error {
 	if err != nil || size == 0 {
 		return clientError("上传失败，文件上限为 100 MB")
 	}
-	id, err := randomID()
-	if err != nil {
-		return err
-	}
-	name, err := url.PathUnescape(r.Header.Get("X-File-Name"))
-	if err != nil || len(name) > 512 {
-		return clientError("无效文件名")
-	}
-	if name == "" {
-		name = id
-	}
-	mime := r.Header.Get("Content-Type")
-	ext := map[string]string{"image/jpeg": "jpg", "image/webp": "webp", "image/avif": "avif", "image/png": "png", "video/webm": "webm", "video/mp4": "mp4", "video/ogg": "ogv"}[mime]
-	if ext == "" {
-		return clientError("不支持的媒体格式")
-	}
 	kind := "image"
 	if strings.HasPrefix(mime, "video/") {
 		kind = "video"
@@ -237,7 +237,7 @@ func (h *hub) upload(w http.ResponseWriter, r *http.Request, _ *user) error {
 		defer cancel()
 		tmp := f.Name() + ".mp4"
 		defer os.Remove(tmp)
-		cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,ogg", "-i", f.Name(), "-an", "-vf", "scale=-2:min(1080\\,ih)", "-c:v", "libx264", "-threads", "2", "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp)
+		cmd := exec.CommandContext(ctx, "ffmpeg", "-nostdin", "-v", "error", "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,ogg", "-i", f.Name(), "-an", "-vf", "scale=trunc(iw/2)*2:trunc(min(1080\\,ih)/2)*2", "-c:v", "libx264", "-threads", "2", "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp)
 		if err := cmd.Run(); err != nil {
 			return clientError("视频转码失败")
 		}

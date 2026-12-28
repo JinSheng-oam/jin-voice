@@ -2,14 +2,28 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
+)
+
+const (
+	chatImageRateWindow = 10 * time.Second
+	chatImageRateLimit  = 3
 )
 
 type privateEntry struct{ id, from, to, room string }
@@ -33,38 +47,142 @@ func (i *chatImage) valid() bool {
 	return (mime == "image/jpeg" || mime == "image/png" || mime == "image/webp") && header == "data:"+mime+";base64"
 }
 
-func (h *hub) history(ctx context.Context, p *peer) error {
-	rows, err := h.db.QueryContext(ctx, `SELECT id,content,sender,coalesce(senderUserId,''),coalesce(senderFunId,''),CAST(createdAt AS TEXT),coalesce(imageData,''),coalesce(imageName,''),coalesce(imageWidth,0),coalesce(imageHeight,0) FROM Message WHERE roomId=? AND deletedAt IS NULL ORDER BY id DESC LIMIT 50`, p.room)
+func decodeChatImageDataURL(raw string) (string, []byte, bool) {
+	header, encoded, ok := strings.Cut(raw, ",")
+	if !ok {
+		return "", nil, false
+	}
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(data) == 0 || len(data) > 600*1024 {
+		return "", nil, false
+	}
+	mime := http.DetectContentType(data)
+	if (mime != "image/jpeg" && mime != "image/png" && mime != "image/webp") || header != "data:"+mime+";base64" {
+		return "", nil, false
+	}
+	return mime, data, true
+}
+
+func (h *hub) chatImageSigningKey() []byte {
+	h.imageKeyOnce.Do(func() {
+		if secret := strings.TrimSpace(os.Getenv("TURN_SECRET")); secret != "" {
+			sum := sha256.Sum256([]byte("jinvoice-chat-image-v1:" + secret))
+			h.imageKey = sum[:]
+			return
+		}
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err == nil {
+			h.imageKey = key
+		} else {
+			sum := sha256.Sum256([]byte(time.Now().String()))
+			h.imageKey = sum[:]
+		}
+	})
+	return h.imageKey
+}
+
+func (h *hub) chatImageSig(id int64, roomID string) string {
+	mac := hmac.New(sha256.New, h.chatImageSigningKey())
+	fmt.Fprintf(mac, "chat-img:%d:%s", id, roomID)
+	return hex.EncodeToString(mac.Sum(nil))[:32]
+}
+
+func (h *hub) chatImageURL(id int64, roomID string) string {
+	return "/api/chat-images/" + strconv.FormatInt(id, 10) + "?sig=" + h.chatImageSig(id, roomID)
+}
+
+func (h *hub) serveChatImage(w http.ResponseWriter, r *http.Request) {
+	if !localRequest(r) {
+		http.Error(w, "Local access only", http.StatusForbidden)
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		http.NotFound(w, r)
+		return
+	}
+	sig := r.URL.Query().Get("sig")
+	if len(sig) != 32 {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	var roomID, raw string
+	err = h.db.QueryRowContext(r.Context(), `SELECT roomId, coalesce(imageData,'') FROM Message WHERE id=? AND deletedAt IS NULL`, id).Scan(&roomID, &raw)
+	if errors.Is(err, sql.ErrNoRows) || raw == "" {
+		http.NotFound(w, r)
+		return
+	}
 	if err != nil {
-		return err
+		http.Error(w, "Image unavailable", http.StatusInternalServerError)
+		return
+	}
+	expected := h.chatImageSig(id, roomID)
+	if !hmac.Equal([]byte(sig), []byte(expected)) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	mime, data, ok := decodeChatImageDataURL(raw)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", mime)
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+func (p *peer) allowChatImage(now time.Time) bool {
+	cutoff := now.Add(-chatImageRateWindow)
+	kept := p.imageTimes[:0]
+	for _, ts := range p.imageTimes {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	p.imageTimes = kept
+	if len(p.imageTimes) >= chatImageRateLimit {
+		return false
+	}
+	p.imageTimes = append(p.imageTimes, now)
+	return true
+}
+
+func (h *hub) history(ctx context.Context, roomID string) ([]map[string]any, error) {
+	rows, err := h.db.QueryContext(ctx, `SELECT id,content,sender,coalesce(senderUserId,''),coalesce(senderFunId,''),CAST(createdAt AS TEXT),CASE WHEN imageData IS NOT NULL AND imageData != '' THEN 1 ELSE 0 END,coalesce(imageName,''),coalesce(imageWidth,0),coalesce(imageHeight,0) FROM Message WHERE roomId=? AND deletedAt IS NULL ORDER BY id DESC LIMIT 50`, roomID)
+	if err != nil {
+		return nil, err
 	}
 	defer rows.Close()
 	var list []map[string]any
 	for rows.Next() {
 		var id int64
 		var text, name, uid, from, raw string
+		var hasImage int
 		var im chatImage
-		if err := rows.Scan(&id, &text, &name, &uid, &from, &raw, &im.URL, &im.Name, &im.Width, &im.Height); err != nil {
-			return err
+		if err := rows.Scan(&id, &text, &name, &uid, &from, &raw, &hasImage, &im.Name, &im.Width, &im.Height); err != nil {
+			return nil, err
 		}
 		at, err := timestamp(raw)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		msg := map[string]any{"id": id, "text": text, "user": name, "userId": uid, "from": from, "time": at.Format(time.TimeOnly), "roomId": p.room}
-		if im.URL != "" {
+		msg := map[string]any{"id": id, "text": text, "user": name, "userId": uid, "from": from, "time": at.Format(time.TimeOnly), "roomId": roomID}
+		if hasImage == 1 {
+			im.URL = h.chatImageURL(id, roomID)
 			msg["image"] = im
 		}
 		list = append(list, msg)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if len(list) > 0 {
 		slices.Reverse(list)
-		p.send("chatHistory", list)
 	}
-	return nil
+	return list, nil
 }
 
 var fileID = regexp.MustCompile("(?i)^file_[a-z0-9_]{8,80}$")
@@ -125,6 +243,9 @@ func (h *hub) message(ctx context.Context, p *peer, c command) error {
 			return clientError("消息内容或图片无效")
 		}
 		now := time.Now()
+		if d.Image != nil && !p.allowChatImage(now) {
+			return clientError("图片发送过于频繁，请稍后再试")
+		}
 		out["time"], out["text"], out["image"], out["sender"] = now.Format(time.TimeOnly), text, d.Image, p.name
 		if target != nil {
 			id, err := randomID()
@@ -154,6 +275,14 @@ func (h *hub) message(ctx context.Context, p *peer, c command) error {
 			return err
 		}
 		out["id"] = id
+		if d.Image != nil {
+			out["image"] = chatImage{
+				URL:    h.chatImageURL(id, p.room),
+				Name:   d.Image.Name,
+				Width:  d.Image.Width,
+				Height: d.Image.Height,
+			}
+		}
 		h.broadcast(p.room, "receiveMessage", out)
 	case "callUser", "answerCall", "iceCandidate":
 		signal, event, key := d.Signal, "callAccepted", "signal"

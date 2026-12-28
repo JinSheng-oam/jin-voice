@@ -254,15 +254,22 @@ export const unlockRemoteAudioPlayback = async ({
     const tasks = [];
     // Trigger ctx.resume() and audio.play() synchronously in the same user-gesture tick.
     if (ctx && isContextResumable(ctx)) {
-        tasks.push(
+        const resumeTask = Promise.race([
             Promise.resolve(ctx.resume())
                 .then(() => {
                     if (isContextResumable(ctx)) blocked = true;
                 })
                 .catch(() => {
                     blocked = true;
-                })
-        );
+                }),
+            new Promise((resolve) => {
+                setTimeout(() => {
+                    if (isContextResumable(ctx)) blocked = true;
+                    resolve();
+                }, 500);
+            })
+        ]);
+        tasks.push(resumeTask);
     }
 
     const entries = Array.from(remoteAudiosRef?.current?.values?.() || []);

@@ -100,6 +100,8 @@ const SettingsModal = ({ onClose }) => {
     const [adminError, setAdminError] = useState('');
     const [adminSavingId, setAdminSavingId] = useState('');
     const [siteAppearanceDraft, setSiteAppearanceDraft] = useState(siteAppearance);
+    const siteAppearanceDraftRef = React.useRef(siteAppearance);
+    const siteAppearanceDirtyRef = React.useRef(false);
     const [siteAppearanceBaseline, setSiteAppearanceBaseline] = useState(null);
     const siteAppearanceBaselineRef = React.useRef(null);
     const [siteAppearanceReady, setSiteAppearanceReady] = useState(false);
@@ -220,6 +222,8 @@ const SettingsModal = ({ onClose }) => {
             setSiteAppearance(data.appearance);
             setSiteAppearanceBaseline(data.appearance);
             siteAppearanceBaselineRef.current = data.appearance;
+            siteAppearanceDraftRef.current = data.appearance;
+            siteAppearanceDirtyRef.current = false;
             setSiteAppearanceDraft(data.appearance);
             setSiteAppearanceReady(true);
         }).catch((error) => {
@@ -227,7 +231,7 @@ const SettingsModal = ({ onClose }) => {
         });
         return () => {
             cancelled = true;
-            if (siteAppearanceBaselineRef.current) {
+            if (siteAppearanceDirtyRef.current && siteAppearanceBaselineRef.current) {
                 setSiteAppearance(siteAppearanceBaselineRef.current);
             }
         };
@@ -247,14 +251,14 @@ const SettingsModal = ({ onClose }) => {
     ];
 
     const updateSiteAppearanceDraft = (patch) => {
-        setSiteAppearanceDraft((prev) => {
-            const next = {
-                ...prev,
-                ...patch
-            };
-            setSiteAppearance(next);
-            return next;
-        });
+        const next = {
+            ...siteAppearanceDraftRef.current,
+            ...patch
+        };
+        siteAppearanceDraftRef.current = next;
+        siteAppearanceDirtyRef.current = true;
+        setSiteAppearanceDraft(next);
+        setSiteAppearance(next);
     };
 
     const loadAdminUsers = React.useCallback(async () => {
@@ -355,6 +359,8 @@ const SettingsModal = ({ onClose }) => {
             setSiteAppearance(savedAppearance);
             setSiteAppearanceBaseline(savedAppearance);
             siteAppearanceBaselineRef.current = savedAppearance;
+            siteAppearanceDraftRef.current = savedAppearance;
+            siteAppearanceDirtyRef.current = false;
             setSiteAppearanceDraft(savedAppearance);
             return savedAppearance;
         } catch (error) {

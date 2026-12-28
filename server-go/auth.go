@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"mime"
-	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -57,6 +56,10 @@ type limiter struct {
 }
 
 func (l *limiter) allow(keys []string) bool {
+	return l.allowN(keys, 5)
+}
+
+func (l *limiter) allowN(keys []string, max int) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := time.Now()
@@ -67,16 +70,30 @@ func (l *limiter) allow(keys []string) bool {
 			}
 		}
 	}
+	// Validate all keys before mutating any count so a rejected second key never penalizes the first.
+	for _, k := range keys {
+		a, ok := l.entries[k]
+		if ok && now.Sub(a.start) < time.Minute && a.count >= max {
+			return false
+		}
+	}
 	for _, k := range keys {
 		a, ok := l.entries[k]
 		if !ok && len(l.entries) >= 5000 {
-			return false
+			// Evict the oldest entry instead of failing closed globally.
+			var oldestKey string
+			var oldestStart time.Time
+			for ek, ea := range l.entries {
+				if oldestKey == "" || ea.start.Before(oldestStart) {
+					oldestKey, oldestStart = ek, ea.start
+				}
+			}
+			if oldestKey != "" {
+				delete(l.entries, oldestKey)
+			}
 		}
 		if !ok || now.Sub(a.start) >= time.Minute {
 			a = attempt{start: now}
-		}
-		if a.count >= 5 {
-			return false
 		}
 		a.count++
 		l.entries[k] = a
@@ -87,6 +104,9 @@ func (l *limiter) allow(keys []string) bool {
 type credentials struct{ Email, Password, DisplayName string }
 
 func respond(w http.ResponseWriter, status int, body any) {
+	if w.Header().Get("Content-Type") == "" {
+		w.Header().Set("Content-Type", "application/json")
+	}
 	w.WriteHeader(status)
 	if err := json.NewEncoder(w).Encode(body); err != nil {
 		slog.Error("write response", "error", err)
@@ -171,15 +191,7 @@ func writeRoutes(mux *http.ServeMux, db *sql.DB, h *hub) {
 			respond(w, 200, map[string]user{"user": *u})
 			return
 		}
-		ip, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			ip = r.RemoteAddr
-		}
-		if publicRTC != nil && net.ParseIP(ip).IsLoopback() {
-			if real := net.ParseIP(r.Header.Get("X-Real-IP")); real != nil {
-				ip = real.String()
-			}
-		}
+		ip := clientIP(r)
 		keys := []string{r.URL.Path + ":" + ip}
 		if login {
 			keys = append(keys, "email:"+in.Email)

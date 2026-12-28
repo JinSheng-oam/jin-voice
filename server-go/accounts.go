@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -58,7 +62,7 @@ func openDatabase(ctx context.Context, path string, writable bool) (*sql.DB, err
 	}
 	uri := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&immutable=1"}
 	if writable {
-		uri.RawQuery = "mode=rw&_pragma=busy_timeout(3000)&_pragma=foreign_keys(1)"
+		uri.RawQuery = "mode=rw&_pragma=busy_timeout(3000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	}
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
@@ -202,14 +206,53 @@ func localRequest(r *http.Request) bool {
 	}
 	origin := r.Header.Get("Origin")
 	if publicRTC != nil {
-		return origin == "" || origin == "https://"+r.Host || origin == "http://"+r.Host && net.ParseIP(host).IsLoopback()
+		return r.Header.Get("Sec-Fetch-Site") != "cross-site" && (origin == "" || origin == "https://"+r.Host || origin == "http://"+r.Host && net.ParseIP(host).IsLoopback())
 	}
 	return (host == "127.0.0.1" || host == "localhost") && r.Header.Get("Sec-Fetch-Site") != "cross-site" && (origin == "" || origin == scheme+"://"+r.Host)
+}
+
+const turnCredentialTTL = time.Hour
+
+func turnIceServers(host, secret string) []map[string]any {
+	servers := []map[string]any{}
+	host = strings.TrimSpace(host)
+	secret = strings.TrimSpace(secret)
+	if host == "" || secret == "" {
+		return servers
+	}
+	tag, err := randomID()
+	if err != nil {
+		return servers
+	}
+	username := fmt.Sprintf("%d:%s", time.Now().Add(turnCredentialTTL).Unix(), tag[:16])
+	mac := hmac.New(sha1.New, []byte(secret))
+	mac.Write([]byte(username))
+	credential := base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	servers = append(servers, map[string]any{
+		"urls":       []string{"turn:" + host + ":3478", "turn:" + host + ":3478?transport=tcp"},
+		"username":   username,
+		"credential": credential,
+	})
+	return servers
+}
+
+func clientIP(r *http.Request) string {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	if publicRTC != nil && net.ParseIP(ip).IsLoopback() {
+		if real := net.ParseIP(r.Header.Get("X-Real-IP")); real != nil {
+			ip = real.String()
+		}
+	}
+	return ip
 }
 
 func accountRoutes(mux *http.ServeMux, db *sql.DB, writable bool) {
 	if writable {
 		h := &hub{rtc: publicRTC, db: db, peers: make(map[*peer]bool), attempts: limiter{entries: make(map[string]attempt)}}
+		configLimits := limiter{entries: make(map[string]attempt)}
 		mux.HandleFunc("GET /ws", h.connect)
 		mux.HandleFunc("GET /socket.io/go", h.connect)
 		mux.HandleFunc("GET /socket.io/", func(w http.ResponseWriter, r *http.Request) {
@@ -218,15 +261,22 @@ func accountRoutes(mux *http.ServeMux, db *sql.DB, writable bool) {
 		h.metrics(mux)
 		mux.HandleFunc("GET /api/client-config", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			if !localRequest(r) {
+				problem(w, 403, "Local access only.")
+				return
+			}
+			if !configLimits.allowN([]string{"client-config:" + clientIP(r)}, 30) {
+				problem(w, 429, "Too many requests. Please try again later.")
+				return
+			}
 			servers := []map[string]any{}
 			if publicRTC != nil {
-				host := os.Getenv("MEDIASOUP_ANNOUNCED_IP")
-				if name, pass, ok := strings.Cut(os.Getenv("TURN_USER"), ":"); ok && name != "" && pass != "" {
-					servers = append(servers, map[string]any{"urls": []string{"turn:" + host + ":3478", "turn:" + host + ":3478?transport=tcp"}, "username": name, "credential": pass})
-				}
+				servers = turnIceServers(os.Getenv("MEDIASOUP_ANNOUNCED_IP"), os.Getenv("TURN_SECRET"))
 			}
 			respond(w, 200, map[string]any{"connection": map[string]any{"iceServers": servers}})
 		})
+		mux.HandleFunc("GET /api/chat-images/{id}", h.serveChatImage)
 		h.siteRoutes(mux)
 		mux.HandleFunc("PATCH /api/admin/users/{id}", h.adminOnly(h.adminUser))
 		mux.HandleFunc("DELETE /api/admin/users/{id}", h.adminOnly(h.adminUser))

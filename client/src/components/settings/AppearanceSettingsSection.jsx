@@ -90,6 +90,7 @@ const AppearanceSettingsSection = ({ model }) => {
                                                     <button
                                                         key={option.id}
                                                         type="button"
+                                                        disabled={siteAppearanceSaving}
                                                         aria-pressed={siteAppearanceDraft.backgroundMode === option.id}
                                                         onClick={() => {
                                                             updateSiteAppearanceDraft({ backgroundMode: option.id });
@@ -123,6 +124,7 @@ const AppearanceSettingsSection = ({ model }) => {
                                                     <button
                                                         key={option.id}
                                                         type="button"
+                                                        disabled={siteAppearanceSaving}
                                                         aria-pressed={siteAppearanceDraft.backgroundPreset === option.id}
                                                         onClick={() => {
                                                             const patch = { backgroundMode: 'preset', backgroundPreset: option.id };

@@ -189,7 +189,7 @@ class MediasoupClient {
                 if (producer.track !== track) await producer.replaceTrack({ track });
                 if (!this._isActive(sessionId)) return;
                 if (this._desiredProducer !== desired) continue;
-                if (desired.isMuted) producer.pause();
+                if (desired.isMuted || track.enabled === false) producer.pause();
                 else producer.resume();
                 return;
             }

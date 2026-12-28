@@ -77,7 +77,9 @@ export const startOpusLoopback = async ({ stream, sinkId = '' } = {}) => {
     audioElement.style.display = 'none';
     document.body.appendChild(audioElement);
 
+    let clearRemoteTrackTimeout = () => {};
     const stop = () => {
+        clearRemoteTrackTimeout();
         audioElement.pause();
         audioElement.srcObject = null;
         audioElement.remove();
@@ -99,8 +101,9 @@ export const startOpusLoopback = async ({ stream, sinkId = '' } = {}) => {
 
         const remoteTrackPromise = new Promise((resolve, reject) => {
             const timeoutId = window.setTimeout(() => reject(new Error('编码听感测试启动超时')), 4000);
+            clearRemoteTrackTimeout = () => window.clearTimeout(timeoutId);
             receiverPeer.ontrack = (event) => {
-                window.clearTimeout(timeoutId);
+                clearRemoteTrackTimeout();
                 resolve(event.streams?.[0] || new MediaStream([event.track]));
             };
         });

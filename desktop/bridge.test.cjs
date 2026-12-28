@@ -41,4 +41,5 @@ test('release, key change and teardown discard stale signals', async () => {
     window.__jinvoiceKey(next, 'false');
     assert.deepEqual(events, [true, false, true]);
     assert.match(messages.at(-1), /^jinvoice:\d+:$/);
+    await assert.rejects(() => api.setPushToTalkAccelerator('   '));
 });

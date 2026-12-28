@@ -426,7 +426,7 @@ const BackgroundMediaLibrary = ({ appearance, onCommit, saving = false }) => {
                                 }
                             }}
                         />
-                        <button type="button" className="btn btn-secondary" onClick={addLink} disabled={!linkDraft.url.trim()}>
+                        <button type="button" className="btn btn-secondary" onClick={addLink} disabled={isProcessing || !linkDraft.url.trim()}>
                             添加
                         </button>
                     </div>
@@ -456,8 +456,8 @@ const BackgroundMediaLibrary = ({ appearance, onCommit, saving = false }) => {
                                 <div className="background-media-card__meta">
                                     <div><strong title={media.name}>{media.name}</strong><span>{media.source === 'upload' ? '设备文件' : '外部链接'} · {getMediaSize(media, resolvedSizes) ? formatImageFileSize(getMediaSize(media, resolvedSizes)) : '大小未知'}</span></div>
                                     <div className="background-media-card__actions">
-                                        <button type="button" onClick={() => void renameMedia(media)} aria-label={`重命名 ${media.name}`}><FiEdit3 size={14} /></button>
-                                        <button type="button" onClick={() => void removeMedia(media)} aria-label={`删除 ${media.name}`}><FiTrash2 size={14} /></button>
+                                        <button type="button" onClick={() => void renameMedia(media)} disabled={isProcessing} aria-label={`重命名 ${media.name}`}><FiEdit3 size={14} /></button>
+                                        <button type="button" onClick={() => void removeMedia(media)} disabled={isProcessing} aria-label={`删除 ${media.name}`}><FiTrash2 size={14} /></button>
                                     </div>
                                 </div>
                             </article>

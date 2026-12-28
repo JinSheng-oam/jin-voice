@@ -41,21 +41,25 @@ type command struct {
 }
 
 type peer struct {
-	guest, uid           string
+	guest, uid, ip       string
 	admin                bool
 	deliver              func(event)
 	voice                map[string]*voiceLink
+	imageTimes           []time.Time
+	offers               chan struct{}
 	id, room, hash, name string
 	out                  chan event
 	cancel               context.CancelFunc
 }
 type hub struct {
-	private  []privateEntry
-	rtc      *webrtc.API
-	db       *sql.DB
-	mu       sync.Mutex
-	peers    map[*peer]bool
-	attempts limiter
+	private      []privateEntry
+	rtc          *webrtc.API
+	db           *sql.DB
+	mu           sync.Mutex
+	peers        map[*peer]bool
+	attempts     limiter
+	imageKeyOnce sync.Once
+	imageKey     []byte
 }
 
 func (p *peer) send(name string, data any) {
@@ -126,7 +130,7 @@ func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
 	}()
 	conn.SetReadLimit(950000)
 	ctx, cancel := context.WithCancel(r.Context())
-	p := &peer{id: id, name: "访客 #" + id[:4], out: make(chan event, 64), cancel: cancel}
+	p := &peer{id: id, ip: clientIP(r), name: "访客 #" + id[:4], out: make(chan event, 64), offers: make(chan struct{}, 8), cancel: cancel}
 	p.guest = id
 	if len(opts.Subprotocols) > 0 {
 		p.guest = guest
@@ -216,6 +220,22 @@ func (h *hub) connect(w http.ResponseWriter, r *http.Request) {
 			if err != nil || u == nil {
 				return
 			}
+		}
+		if cmd.Event == "voiceOffer" {
+			select {
+			case p.offers <- struct{}{}:
+				offerCmd := cmd
+				go func() {
+					defer func() { <-p.offers }()
+					if err := h.offer(ctx, p, offerCmd); err != nil && !errors.Is(err, context.Canceled) {
+						slog.Error("voice offer", "error", err)
+						p.send("voiceError", map[string]string{"requestId": offerCmd.Data.RequestID, "message": "Voice negotiation failed."})
+					}
+				}()
+			default:
+				p.send("voiceError", map[string]string{"requestId": cmd.Data.RequestID, "message": "Too many concurrent voice offers."})
+			}
+			continue
 		}
 		if err := h.dispatch(ctx, p, u, cmd); err != nil {
 			var invalid clientError
@@ -325,7 +345,11 @@ func (h *hub) dispatch(ctx context.Context, p *peer, u *user, cmd command) error
 		if name == "" || utf8.RuneCountInString(name) > 40 || len(d.Password) > 72 || d.IsPrivate && d.Password == "" {
 			return reject("Invalid room settings.")
 		}
-		if !h.attempts.allow([]string{"create:" + identity}) {
+		createKeys := []string{"create:" + identity}
+		if p.ip != "" {
+			createKeys = append(createKeys, "create-ip:"+p.ip)
+		}
+		if !h.attempts.allow(createKeys) {
 			return reject("Too many rooms.")
 		}
 		id, err := randomID()
@@ -350,7 +374,7 @@ func (h *hub) dispatch(ctx context.Context, p *peer, u *user, cmd command) error
 		if err != nil {
 			return err
 		}
-		if locked && (u == nil || !u.IsAdmin) && owner.String != p.uid && guest.String != p.guest {
+		if locked && !(u != nil && u.IsAdmin) && !p.owns(owner.String, guest.String) {
 			return reject("Room locked.")
 		}
 		if private && hash.String != "" {
@@ -361,14 +385,19 @@ func (h *hub) dispatch(ctx context.Context, p *peer, u *user, cmd command) error
 	}
 	// Password checks run outside the membership lock; never block broadcasts on bcrypt.
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			h.mu.Unlock()
+		}
+	}
+	defer unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if u != nil {
-		if err := h.db.QueryRowContext(ctx, "SELECT displayName,isAdmin FROM User WHERE id=?", u.ID).Scan(&p.name, &p.admin); err != nil {
-			return err
-		}
+		p.name, p.admin = u.DisplayName, u.IsAdmin
 	}
 	switch cmd.Event {
 	case "getRooms":
@@ -391,12 +420,12 @@ func (h *hub) dispatch(ctx context.Context, p *peer, u *user, cmd command) error
 			p.send("roomCreated", map[string]string{"roomId": room, "roomName": name})
 		}
 		if cmd.Event == "joinRoom" {
-			var locked bool
+			var lockedRoom bool
 			var owner, guest sql.NullString
-			if err := h.db.QueryRowContext(ctx, "SELECT name,isLocked,ownerId,ownerGuestId FROM Room WHERE id=?", room).Scan(&name, &locked, &owner, &guest); err != nil {
+			if err := h.db.QueryRowContext(ctx, "SELECT name,isLocked,ownerId,ownerGuestId FROM Room WHERE id=?", room).Scan(&name, &lockedRoom, &owner, &guest); err != nil {
 				return err
 			}
-			if locked && !p.owns(owner.String, guest.String) {
+			if lockedRoom && !p.owns(owner.String, guest.String) {
 				return reject("Room locked.")
 			}
 		}
@@ -416,9 +445,6 @@ func (h *hub) dispatch(ctx context.Context, p *peer, u *user, cmd command) error
 		} else {
 			p.send("roomJoined", map[string]any{"roomId": room, "roomName": name, "joinId": cmd.JoinID})
 			h.members(room)
-			if err := h.history(ctx, p); err != nil {
-				return err
-			}
 			for other := range h.peers {
 				if other != p && other.room == room && other.voice[other.id] != nil {
 					p.send("voiceAvailable", other.id)
@@ -426,6 +452,21 @@ func (h *hub) dispatch(ctx context.Context, p *peer, u *user, cmd command) error
 			}
 		}
 		h.rooms(ctx, nil)
+		if room != "" {
+			unlock()
+			list, err := h.history(ctx, room)
+			if err != nil {
+				return err
+			}
+			if len(list) > 0 {
+				h.mu.Lock()
+				stillHere := ctx.Err() == nil && p.room == room
+				h.mu.Unlock()
+				if stillHere {
+					p.send("chatHistory", list)
+				}
+			}
+		}
 	case "renameRoom", "deleteRoom", "setRoomLocked", "removeRoomMember", "requestRoomMute":
 		return h.manage(ctx, p, cmd)
 	default:
